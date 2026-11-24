@@ -464,8 +464,8 @@ export async function askToStop(
     // which process asked (a one-off on Windows CI named no asker at all).
     "X-Aio-Stop-By": "takeover",
     "X-Aio-Stop-From": `${Deno.pid} ${
-      Deno.mainModule.slice(Deno.mainModule.lastIndexOf("/") + 1)
-    }`,
+      // aio-ok: path-split — mainModule is a URL
+      Deno.mainModule.slice(Deno.mainModule.lastIndexOf("/") + 1)}`,
   };
   const path = "/__aio/trojan/shutdown";
   const send = async (h: Record<string, string>): Promise<number | null> => {

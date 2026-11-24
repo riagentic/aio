@@ -22,6 +22,7 @@ import {
   freePort,
   kill,
   makeApp,
+  pinVersion,
   placedBinary,
   spawn,
 } from "./e2e-app-harness.ts";
@@ -116,6 +117,7 @@ Deno.test({
             `channel: "prod", auto: false, check: false } });`,
         ),
       );
+      await pinVersion(dir, "0.1.0");
       const built = await buildFlags(dir, "--compile");
       assertEquals(built.code, 0, `v0.1.0 build failed:\n${built.err}`);
       const installed = join(installDir, "app");
@@ -158,6 +160,7 @@ Deno.test({
             `$1double(s) {$1  s.count *= 2;$1},$1reset(s) {`,
           ),
       );
+      await pinVersion(dir, "0.2.0");
       const built2 = await buildFlags(dir, "--compile");
       assertEquals(built2.code, 0, `v0.2.0 build failed:\n${built2.err}`);
       await publish("0.2.0");

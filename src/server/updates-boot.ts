@@ -793,7 +793,7 @@ export function confirmPendingUpdate(
   if (pending!.sha256) {
     recordInstalledSha256(dataDir, pending!.sha256, pending!.releasedAt);
   }
-  writeTrust(dataDir, { failedSwaps: undefined });
+  writeTrust(dataDir, { failedSwaps: undefined, refusedRelease: undefined });
   // The helper that swapped a directory install in wrote no record (it runs
   // after the build that knew the version has exited): the new version goes
   // on it now that it is the one that stays. A single-file swap wrote it as

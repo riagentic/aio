@@ -89,6 +89,46 @@ The client rolls the op back out of its optimistic state:
 { "v": 2, "t": "op-rejected", "d": { "opId": "c1-00a7", "reason": "denied" } }
 ```
 
+A refusal sticks to the op id — one the server decided (a method that threw on
+its state, a `validate` hook, a clock drift) and one at the door (an unknown
+cell, access denied, a quarantined cell). It is recorded with its reason in
+`sync_refusals` before the origin is told — for an op whose row was stored, in
+the transaction that deletes the row — so the same op sent again (a duplicate
+frame, a twin tab or an older tab that holds a copy, a resend after a restart, a
+deploy or the cause being fixed) is refused again with the same reason, never
+applied, and the frame says so with `"again": true` (additive and informational:
+no client branches on it). A later refusal never replaces the first reason.
+Access is checked before the clock drift. A record never outranks a live row or
+a tombstone: such an op — a resend after a lost ack — is acknowledged as a
+duplicate, at the door too.
+
+Only the server's clock decides how long a record lives, and what a client can
+make is capped. A record's window runs from the refusal; it is swept when that
+is older than the cell's tombstone window as it is at the sweep (a retention
+raised later keeps it longer; a cell this server does not sync, by the longest
+window any cell has). Records are swept, and counted, when the server loads them
+after a start and at most once a minute as they are written — newest loaded
+first, so the newest are the ones memory keeps. A resend past the window is
+stamped older than it and refused as `stale-beyond-retention`. The one exception
+is an op stamped beyond the drift limit: kept from its stamp, so it stays
+refused until its stamp comes round.
+
+Every refusal is remembered in memory; what is also persisted, and what may wait
+on the cell's lock, is limited per connection and per tombstone window, by an
+honest client's full offline queue (`pendingCap` ops for each cell it syncs, and
+one more cell): each connection persists up to that many door refusals (an
+unknown cell, access, quarantine, clock drift) per window, each op once — a
+resend of a refused op is answered from memory or the record and costs nothing.
+The store's ceiling, flood protection only, is a hundred such queues of each
+kind per window (the op stamped furthest ahead dropped first). Past a
+connection's share its refusals are remembered apart — a flood cannot push an
+honest refusal out of memory — and answered without the cell's lock, so honest
+writes wait behind at most one share. A refusal past a share or the ceiling is
+not persisted (said once): after a restart, a resend of it once the cause is
+gone would be applied. The sizes use the built-in client's `pendingCap` (500); a
+client built on `aio/sync` with a larger `createOpBuffer({ pendingCap })` can
+pass them in one connection.
+
 ### sync-req / sync-res (Reconnection)
 
 Client→server request (unconfirmed ops + last known HLC per cell):
@@ -317,29 +357,91 @@ CREATE TABLE sync_compacted_ids (
   server_ts INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX idx_sync_compacted_at ON sync_compacted_ids(compacted_at);
+
+CREATE TABLE sync_refusals (
+  id TEXT PRIMARY KEY, cell TEXT NOT NULL, reason TEXT NOT NULL,
+  at INTEGER NOT NULL, door INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_sync_refusals_at ON sync_refusals(at);
+CREATE INDEX idx_sync_refusals_cell_at ON sync_refusals(cell, at);
 ```
 
 Every statement is `CREATE … IF NOT EXISTS`. `sync_ops.version` and
 `sync_snapshots.cell_version` are the cell shape `version` a row was written
 under; `-1` marks a row that predates the stamp, resolved at boot from the KV
-version stamp. A database created by an earlier aio gains the newer columns
-through `SYNC_MIGRATIONS` (`ALTER TABLE … ADD COLUMN`), applied on every boot;
-any failure other than "duplicate column" stops the boot.
+version stamp. A database created by an earlier aio gains a newer table
+(`sync_refusals`) on its next boot, and an older build never reads it; it gains
+the newer columns through `SYNC_MIGRATIONS` (`ALTER TABLE … ADD COLUMN`),
+applied on every boot; any failure other than "duplicate column" stops the boot.
 
 ## Op Buffer
 
-Client-side op-log with pluggable storage (localStorage in browser, in-memory in
-tests). In the browser each cell's queue is the key `__aio_sync.<appId>:<cell>`.
-A cell that stops syncing (its `sync` option dropped, the cell removed) leaves
-its queue behind with nothing to send it: the page warns once, at connect, with
-the cell, the count of unsent changes and the key (diagnostic
+Client-side op-log with pluggable storage (IndexedDB in the browser, in-memory
+in tests). In the browser each cell's queue is the record `<cell>` in the
+IndexedDB database `__aio_sync.<appId>` (store `cells`), copied after every
+change to the localStorage key `__aio_sync.<appId>:<cell>`, which older builds
+read. A cell that stops syncing (its `sync` option dropped, the cell removed)
+leaves its queue behind with nothing to send it: the page warns once, at
+connect, with the cell, the count of unsent changes and the key (diagnostic
 `sync-orphan-queue`). Turn `sync` back on for a release to deliver them, or
-remove the key to discard them.
+remove the key and the record to discard them.
 
 An op stamped older than the server's tombstone window while it was made minutes
 ago (a device clock far behind) is made again with a corrected stamp instead of
 dropped — within one page load by both clocks, and across a reload by the
-device-clock stamp its queue entry carries.
+device-clock stamp its queue entry carries. It is made again once, under an id
+derived from its own, so tabs sharing the queue that each re-make it make the
+same op, applied once; a tab that hears the refusal after the change was made
+again stays quiet. Only an op this build made is made again: one an older build
+made (imported from its queue) is left to that build's tab, and reported dropped
+here.
+
+Tabs of one app share the queue. Every change to it is one IndexedDB readwrite
+transaction — read, change, write — and IndexedDB runs those one at a time
+across the tabs of an origin, each reading what the last one committed. So no
+tab ever writes the queue from a stale copy: an op one tab queued is never lost
+to another tab's write, and an op a tab took out never comes back.
+
+During a deploy, tabs of an older build keep their queue in the localStorage key
+(so does a tab on the localStorage fallback, below). IndexedDB is the only truth
+for a new tab, and two rules connect it to the key:
+
+- **Import only.** Every op id written there that the new queue has not seen is
+  imported — from the key as it is when the queue is read, and from every write
+  to it the tab hears — then lives in IndexedDB like any other op: sent,
+  acknowledged or refused, removed. Every released build's queue is imported,
+  also one written before the upgrade. Nothing is ever taken out of IndexedDB
+  because a document in the key no longer lists it (that may be a write from a
+  stale read). Not seen before: an op the new queue copied to the key is marked,
+  and one it imported is remembered for 7 days after it left.
+- **Copy back, one way.** After every committed change the queue is written to
+  the key, so an older tab, or the older build after a rollback, sends what is
+  queued. The copy is never read back as truth.
+
+An imported op is sent at once by the tab that imported it, when it is connected
+(the older tab may have closed offline); during a reconnect flush, when the
+flush ends; offline, its reconnect sends it. So an op may be sent by both tabs,
+and that is safe: the server applies an op id once, refuses an op it refused
+again with the same reason, and refuses one older than its tombstone window as
+stale. A refusal is reported (`onRejected`; `onDrop` for a stale one) by every
+tab that still holds the op: whether an older tab heard its own refusal cannot
+be known from here — it may have closed before the answer reached it — so with
+an older build's tab beside it the app may be told twice, never zero times. Tabs
+of this build share one IndexedDB record: the tab that reports a refusal takes
+the op out of it, and the others, no longer holding it, stay quiet.
+
+Where IndexedDB is missing or will not open (an old WebView, some private
+modes), the queue stays in localStorage, and the page warns once. A lost
+IndexedDB connection (WebKit, after the page was in the background) is reopened;
+if it will not reopen, the localStorage queue takes over for that page load,
+from the committed queue, warned. In localStorage tabs read the queue from
+per-tab caches that lag each other's writes, and repair after the fact: a tab
+puts back an op of its own that a twin's write lost, but not one a twin took out
+on purpose — told apart by a per-tab record in the queue document, kept 7 days
+after the tab's last write. A tab away longer than that (or whose record a
+crowded queue dropped) that finds an op of its own gone cannot tell the two
+apart, so it drops the op rather than send a change an app may have been told is
+gone: `onDrop`, reason `expired`, and a warning in the log.
 
 ```ts
 interface OpBuffer {

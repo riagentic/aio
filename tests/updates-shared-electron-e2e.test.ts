@@ -11,6 +11,7 @@ import {
   freePort,
   kill,
   makeApp,
+  pinVersion,
   placedBinary,
   spawn,
   waitForHttp,
@@ -138,6 +139,7 @@ Deno.test({
       };
 
       // v0.1.0, installed.
+      await pinVersion(dir, "0.1.0");
       const b1 = await buildFlags(dir, "--compile");
       assertEquals(b1.code, 0, `v0.1.0 build failed:\n${b1.err}`);
       const installed = join(installDir, "app");
@@ -154,6 +156,7 @@ Deno.test({
           `$1double(s) {$1  s.count *= 2;$1},$1reset(s) {`,
         ),
       );
+      await pinVersion(dir, "0.2.0");
       const b2 = await buildFlags(dir, "--compile");
       assertEquals(b2.code, 0, `v0.2.0 build failed:\n${b2.err}`);
       await publish("0.2.0");

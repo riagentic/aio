@@ -18,12 +18,6 @@ const SCRIPT = fromFileUrl(
   new URL("../scripts/check-mutations.ts", import.meta.url),
 );
 
-const exists = (p: string) =>
-  Deno.stat(p).then(() => true, (e) => {
-    if (e instanceof Deno.errors.NotFound) return false;
-    throw e;
-  });
-
 Deno.test("check:mutations --jobs: a whole number ≥ 1, or a refusal", () => {
   assertEquals(mutationJobs(undefined), 4);
   assertEquals(mutationJobs("1"), 1);
@@ -119,11 +113,12 @@ Deno.test({
     }).spawn();
     const done = p.output();
     try {
-      // The last thing a scratch setup makes.
+      // The last thing a scratch setup makes: the test root BESIDE the tree
+      // (`<scratch>.root`) — itself an `aio-mutate-*` entry, so the check
+      // below holds both.
       const deadline = Date.now() + 120_000;
       for (;;) {
-        const [dir] = scratches();
-        if (dir && await exists(`${tmp}/${dir}/.aio-test-home`)) break;
+        if (scratches().some((n) => n.endsWith(".root"))) break;
         const ended = await Promise.race([
           done,
           new Promise<null>((r) => setTimeout(() => r(null), 50)),

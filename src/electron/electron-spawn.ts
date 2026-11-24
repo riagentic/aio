@@ -2098,6 +2098,15 @@ async function launchElectronNow(
       if (moved.kept === "old") {
         hooks.profileMoved?.(moved.from, meta.profileDir);
       }
+    } else if (moved.kind === "unrecognised") {
+      log.error(
+        `electron: ${moved.from} is a Chromium profile without aio's marks ` +
+          `(window-state.json, aio-preload/), so it was NOT moved into the ` +
+          `app's home — this window starts with a new profile at ` +
+          `${meta.profileDir}. If it is this app's profile from before ` +
+          `1.0.17 (its sign-ins, stored settings), quit the app, delete ` +
+          `${meta.profileDir}, and move ${moved.from} there.`,
+      );
     } else if (moved.kind === "kept-both") {
       log.error(
         `electron: the window's profile is in the app's home ` +

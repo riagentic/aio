@@ -14,6 +14,7 @@ import { openUserStore } from "../src/server/auth-users.ts";
 import { _resetAuthFails } from "../src/server/server-auth.ts";
 import { _resetOidcCaches } from "../src/server/auth-oidc.ts";
 import { freePort } from "../src/testing/server-test.ts";
+import { awaitStableTotpWindow } from "./totp-window-helper.ts";
 
 const PORT = freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -33,6 +34,7 @@ Deno.test("totp: base32 roundtrip + RFC 6238 SHA-1 vector", async () => {
 });
 
 Deno.test("totp: verify window + format rejection", async () => {
+  await awaitStableTotpWindow(5_000); // a code for step - 1 must not go two windows stale
   const now = Math.floor(Date.now() / 30_000);
   // A fresh secret per case: codes are one-time-use per secret, so accepting
   // `now` on one secret would (correctly) refuse the older `now - 1` on it.
@@ -230,6 +232,7 @@ Deno.test("auth e2e: email verify, reset, password rotation, totp, lockout", asy
     // Each code is one-time-use, so this flow walks forward through steps the
     // way a real user does (enrol with the code on screen, log in with the
     // next one) instead of re-submitting the same one.
+    await awaitStableTotpWindow(5_000); // a code for step - 1 must not go two windows stale
     const step = Math.floor(Date.now() / 30_000);
     // Enabling a factor takes the ACCOUNT PASSWORD, exactly like disabling it
     // (a stolen session alone must not be able to enrol one).

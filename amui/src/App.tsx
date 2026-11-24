@@ -1320,6 +1320,7 @@ function FileBrowser(
     for (const f of tree) {
       if (!f.dir && f.path.toLowerCase().includes(q)) {
         keep.add(f.path);
+        // aio-ok: path-split — a "/"-joined tree key (listFiles)
         const parts = f.path.split("/");
         for (let i = 1; i < parts.length; i++) {
           keep.add(parts.slice(0, i).join("/"));
@@ -1332,6 +1333,7 @@ function FileBrowser(
   } else {
     // Default: expanded — a node hides only when an ancestor dir is collapsed.
     visible = tree.filter((f) => {
+      // aio-ok: path-split — a "/"-joined tree key (listFiles)
       const parts = f.path.split("/");
       for (let i = 1; i < parts.length; i++) {
         if (collapsed.has(parts.slice(0, i).join("/"))) return false;
@@ -1453,6 +1455,7 @@ function FileBrowser(
                     </div>
                   )
                   : visible.map((f) => {
+                    // aio-ok: path-split — a "/"-joined tree key (listFiles)
                     const depth = f.path.split("/").length - 1 + (q ? 0 : 1);
                     const open = f.dir && (q !== "" || !collapsed.has(f.path));
                     return (
@@ -1683,7 +1686,7 @@ function CodebaseTab({ d }: { d: ProjectDetail }) {
             nodes={nodes ?? []}
             truncated={truncated}
             baseDir={base}
-            rootName={base.split("/").pop() || base}
+            rootName={base.split(/[\\/]/).pop() || base}
           />
         )}
     </div>

@@ -254,6 +254,14 @@ function surface(name: string, ok: boolean, detail: string): Result {
   return { name, ok, detail };
 }
 
+/** Does the README badge name `version`? `<code>v1.0.28</code>`, or the label
+ *  the final release carries, `<code>v1.0.28-final</code>` — the package
+ *  version has no suffix, the README says what it is. Pure. */
+export function readmeBadgeShows(readme: string, version: string): boolean {
+  return readme.includes(`<code>v${version}</code>`) ||
+    readme.includes(`<code>v${version}-final</code>`);
+}
+
 async function surfaceChecks(): Promise<Result[]> {
   const read = (rel: string) => Deno.readTextFile(root + rel);
   const denoJson = JSON.parse(await read("deno.json")) as { version: string };
@@ -264,7 +272,7 @@ async function surfaceChecks(): Promise<Result[]> {
 
   // One version, three places. Any one left behind ships a binary that lies
   // about itself.
-  const badge = readme.includes(`<code>v${VERSION}</code>`);
+  const badge = readmeBadgeShows(readme, VERSION);
   const sameVersion = denoJson.version === VERSION && badge;
   out.push(surface(
     "version triple (deno.json = VERSION = README badge)",

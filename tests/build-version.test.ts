@@ -302,6 +302,23 @@ Deno.test("build-version: readTreeFacts without a repository hashes the project 
   }
 });
 
+Deno.test("build-version: without a repository the deno.lock the first build writes does not move the version", async () => {
+  // Measured: `deno task build` twice on a fresh no-git app gave
+  // 0.1.0-nogit.cf98b492, then 0.1.0-nogit.3ea867e4 — the first run wrote the
+  // lock, the second hashed it.
+  const dir = await tempDir("aio-nogit-lock-");
+  try {
+    await Deno.writeTextFile(join(dir, "deno.json"), "{}");
+    const before = (await readTreeFacts(dir)).hash;
+    await Deno.writeTextFile(join(dir, "deno.lock"), '{"version":"5"}');
+    await Deno.mkdir(join(dir, "sub"));
+    await Deno.writeTextFile(join(dir, "sub", "deno.lock"), "{}");
+    assertEquals((await readTreeFacts(dir)).hash, before);
+  } finally {
+    await dropTempDir(dir);
+  }
+});
+
 Deno.test("build-version: readTreeFacts REFUSES an unbounded non-repo walk — a stray ancestor deno.json must not hash $HOME", async () => {
   // The measured freeze: a leftover `deno.json` in a home directory made the
   // boot of an app below it resolve its project root to that home, and this
@@ -574,7 +591,10 @@ Deno.test("build-version: the update check treats major.minor.build as THE newer
       canInstall: ["binary"],
     });
   // installed 1.2.345, channel 1.2.346 → offered (the build number is newer).
-  assertEquals((await ask("1.2.346", 1)).kind, "offer");
+  // Its own bytes: the SAME bytes signed as another version are the install
+  // itself reporting another version — not offered again (see
+  // tests/updates-version-mismatch-loop.test.ts).
+  assertEquals((await ask("1.2.346", 4)).kind, "offer");
   // channel 1.2.345, DIFFERENT digest → offered (same version, new build).
   const rebuilt = await ask("1.2.345", 2);
   assertEquals(rebuilt.kind, "offer");

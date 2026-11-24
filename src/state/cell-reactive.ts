@@ -517,6 +517,32 @@ function trackCell(def: CellDef): void {
 /** Install signal-backed getters on a cell for each state key, and wrap
  *  action creators with dispatch so `counter.increment()` sends to server.
  *  After this, `counter.count` reads from the cell signal (auto-tracked). */
+/** The store's slice of a cell while a dispatch drain is under way, or
+ *  `undefined` outside one. Installed by the standalone runtime only
+ *  (`standalone-air.ts`), where the per-cell signals are refreshed when the
+ *  drain ENDS: a reducer of cell B that read `a.n` after A's reducer wrote it
+ *  in the same drain got the value from before the drain — `[0, 0]` where the
+ *  server (whose getters read the store) gives `[5, 7]`. The signal is still
+ *  read for tracking; the value comes from here while a drain is open.
+ *  @internal */
+let _liveSlice: ((cell: string) => unknown) | null = null;
+
+/** @internal Engine wiring — see {@linkcode _liveSlice}. */
+export function _setLiveSliceReader(
+  fn: ((cell: string) => unknown) | null,
+): void {
+  _liveSlice = fn;
+}
+
+/** The raw slice a client read sees: the signal's (tracked), or — inside an
+ *  open standalone drain — the store's own. A client-scoped cell owns its
+ *  signal, so it is never read from the store. */
+function liveRaw(def: CellDef, tracked: unknown): unknown {
+  if (_liveSlice === null || def.__aio.scope === "client") return tracked;
+  const live = _liveSlice(def.__aio.id);
+  return live === undefined ? tracked : live;
+}
+
 export function bindCellReactive(
   def: CellDef,
   sendFn?: (
@@ -568,7 +594,7 @@ export function bindCellReactive(
         // standalone/test (no transport → no __subs sent).
         trackCell(def);
         // tracked read — auto-tracked by AIR renderer
-        const s = clientSlice(def, sig.value);
+        const s = clientSlice(def, liveRaw(def, sig.value));
         const v = s == null
           ? initialState[key]
           : (s as Record<string, unknown>)[key];
@@ -632,10 +658,11 @@ export function bindCellReactive(
             def,
             filterSlice(
               uiFilter,
-              (clientSlice(def, sig.value) ?? initialState) as Record<
-                string,
-                unknown
-              >,
+              (clientSlice(def, liveRaw(def, sig.value)) ??
+                initialState) as Record<
+                  string,
+                  unknown
+                >,
             ),
           );
           // Called WITH args on a PLAIN selector → parameterized
@@ -658,7 +685,7 @@ export function bindCellReactive(
               if (otherDef) trackCell(otherDef);
               else trackPath(prop);
               const otherSlice = ((otherDef
-                ? clientSlice(otherDef, other.value)
+                ? clientSlice(otherDef, liveRaw(otherDef, other.value))
                 : other.value) ??
                 otherDef?.__aio.state ??
                 {}) as Record<string, unknown>;
@@ -877,29 +904,34 @@ function _registerAndSend(
     deferTimer: true,
     methodKey: ackMethodKey(tagged),
   });
-  // Send in a microtask so a fast synchronous sendFn doesn't have its return
-  // value clobbered by the pending map. The ack can come back as soon as
-  // the dispatch completes server-side; the registration is in place.
-  queueMicrotask(() => {
-    try {
-      sendFn(tagged);
-    } catch (e) {
-      // The frame never left. Waiting out the 15s ack clock to discover that
-      // turns a send error into a near-silent hang, and the timeout then
-      // reports a generic "stopped waiting" instead of the actual failure.
-      // Reject NOW, with the real cause: a transport that throws
-      // synchronously has already told us everything the clock could.
-      ack.reject(
-        tagged.cid,
-        e instanceof Error ? e : new Error(`send failed: ${String(e)}`),
-      );
-      return;
-    }
-    // aio's own transports arm the clock when the frame goes out. Anything
-    // else — a custom or legacy `sendFn` — never would, and a deferred timer
-    // that is never armed is a call that can hang forever, so start it here.
-    if (!ack.armsAckTimer(sendFn)) ack.armTimer(tagged.cid);
-  });
+  // Send NOW, in the caller's turn. The ack is registered above, so a fast
+  // (even synchronous) settle finds its entry — which is all the old deferral
+  // ("send in a microtask so a sync sendFn isn't clobbered by the pending
+  // map") ever protected, and the register-first order already guarantees.
+  // What the microtask cost was ORDER: the transport stamps a frame's seq
+  // (online pacer and offline queue alike) when `sendFn` runs, while
+  // `serverFn(...)` and core `send` stamp synchronously — so
+  // `cell.inc(); coreSend(x)` went out x-then-inc, live and on offline replay,
+  // reordering what the user did. A call takes its place in line when it is
+  // made.
+  try {
+    sendFn(tagged);
+  } catch (e) {
+    // The frame never left. Waiting out the 15s ack clock to discover that
+    // turns a send error into a near-silent hang, and the timeout then
+    // reports a generic "stopped waiting" instead of the actual failure.
+    // Reject NOW, with the real cause: a transport that throws
+    // synchronously has already told us everything the clock could.
+    ack.reject(
+      tagged.cid,
+      e instanceof Error ? e : new Error(`send failed: ${String(e)}`),
+    );
+    return promise;
+  }
+  // aio's own transports arm the clock when the frame goes out. Anything
+  // else — a custom or legacy `sendFn` — never would, and a deferred timer
+  // that is never armed is a call that can hang forever, so start it here.
+  if (!ack.armsAckTimer(sendFn)) ack.armTimer(tagged.cid);
   return promise;
 }
 

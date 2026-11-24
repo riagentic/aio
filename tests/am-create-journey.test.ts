@@ -223,6 +223,10 @@ async function createJson(cwd: string): Promise<Record<string, unknown>> {
 
 Deno.test("am create --json: absolute dir, and git as a reason — never a bare false", async () => {
   const tmp = await Deno.makeTempDir({ prefix: "aio-create-git-" });
+  // A `.git` in an ancestor of the temp dir would make "outside one" read
+  // "skipped: inside <ancestor>" — discovery stops at the temp dir.
+  const prevCeil = Deno.env.get("GIT_CEILING_DIRECTORIES");
+  Deno.env.set("GIT_CEILING_DIRECTORIES", tmp);
   try {
     // Inside a repo: the reason names the repo.
     const inside = join(tmp, "repo");
@@ -276,6 +280,8 @@ Deno.test("am create --json: absolute dir, and git as a reason — never a bare 
       assertEquals(git("status", "--porcelain"), "", "the first task moved it");
     }
   } finally {
+    if (prevCeil === undefined) Deno.env.delete("GIT_CEILING_DIRECTORIES");
+    else Deno.env.set("GIT_CEILING_DIRECTORIES", prevCeil);
     await Deno.remove(tmp, { recursive: true });
   }
 });

@@ -25,9 +25,11 @@ testCell(
   "amui: a stopped app outside the scan roots stays listed and its logs still read",
   async (t) => {
     const sandbox = await tempDir("amui-r3-logs-");
-    const dir = `${sandbox}/scratch/proj`; // outside HOME and AMUI_ROOTS
     const home = `${sandbox}/apps/${APP}`;
-    await Deno.mkdir(dir, { recursive: true });
+    // Outside HOME and AMUI_ROOTS.
+    await Deno.mkdir(`${sandbox}/scratch/proj`, { recursive: true });
+    // amui lists a project under its physical path — the OS's spelling.
+    const dir = Deno.realPathSync(`${sandbox}/scratch/proj`);
     await Deno.mkdir(`${sandbox}/home`);
     await Deno.mkdir(`${sandbox}/roots`);
     await Deno.mkdir(`${home}/logs`, { recursive: true });

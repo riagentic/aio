@@ -24,12 +24,29 @@ Deno.test({
     ]);
     const cdp = await chromiumPage(browser);
     try {
-      const evalJs = (expression: string, awaitPromise = false) =>
-        cdp.call("Runtime.evaluate", {
-          expression,
-          awaitPromise,
-          returnByValue: true,
-        }) as Promise<{ result?: { value?: unknown } }>;
+      // Every step is bounded: a probe that never resolves fails here, with
+      // the step named, instead of hanging the suite (it hung a Mac run for
+      // hours). Generous — a CDP round trip plus frames under full load.
+      const evalJs = async (expression: string, awaitPromise = false) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          return await Promise.race([
+            cdp.call("Runtime.evaluate", {
+              expression,
+              awaitPromise,
+              returnByValue: true,
+            }) as Promise<{ result?: { value?: unknown } }>,
+            new Promise<never>((_, no) =>
+              timer = setTimeout(
+                () => no(new Error(`no answer in 30 s: ${expression}`)),
+                30_000,
+              )
+            ),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
+      };
       // A runtime with no `__aioMounted` (an older aio): load is enough.
       assertEquals((await evalJs(PAINTED_PROBE, true)).result?.value, true);
 
@@ -56,14 +73,9 @@ Deno.test({
           "c.dataset.aioBlankScreen = 'waiting for state'; " +
           "document.body.appendChild(c)",
       );
-      // Without the card rule the probe NEVER resolves, so any finite bound
-      // tells the two apart — a generous one: a 2 s bound on a CDP round trip
-      // plus two frames failed under full-suite load.
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const card = await Promise.race([
-        evalJs(PAINTED_PROBE, true).then((x) => x.result?.value),
-        new Promise((r) => timer = setTimeout(() => r("timeout"), 20_000)),
-      ]).finally(() => clearTimeout(timer));
+      // Without the card rule the probe NEVER resolves, so evalJs's bound
+      // tells the two apart.
+      const card = (await evalJs(PAINTED_PROBE, true)).result?.value;
       assertEquals(card, true, "a boot-failure card counts as painted");
     } finally {
       await cdp.close();

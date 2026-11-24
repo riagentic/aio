@@ -831,9 +831,10 @@ export const LEDGER_1: readonly Mutation[] = [
     what:
       "an unhandled rejection from a fire-and-forget dispatch kills a long-running server that owns persisted state instead of being logged and survived",
     file: "src/diagnostics/crash-handler.ts",
-    find: "    if (guardRejections && (isBootComplete?.() ?? true)) {",
+    find:
+      "    const guard = !!guardRejections && (isBootComplete?.() ?? true);",
     replace:
-      "    if (false && guardRejections && (isBootComplete?.() ?? true)) {",
+      "    const guard = false && !!guardRejections && (isBootComplete?.() ?? true);",
     test: "tests/guard-dispatches.test.ts",
     filter:
       "guardDispatches: a rejection is logged AND prevented from crashing",
@@ -4436,7 +4437,7 @@ export const LEDGER_1: readonly Mutation[] = [
       "await Deno.writeTextFile(metaPath(dir, id), JSON.stringify({ name: opts.name })), name = opts.name;",
     test: "tests/blobs-first-name-wins-concurrently.test.ts",
     filter:
-      "blobs: concurrent puts of the same bytes agree on ONE recorded name",
+      "blobs: puts that ALL saw no name yet still agree on ONE recorded name",
   },
   {
     what:
@@ -5336,9 +5337,8 @@ export const LEDGER_1: readonly Mutation[] = [
     what:
       "aiol rewrites --key=/--cert= flags inside a deno.json task that runs some other program, not the app",
     file: "aiol/fixes.ts",
-    find:
-      `return want !== "" && taskTokens(cmd).some((t) => normTaskPath(t) === want);`,
-    replace: `return true;`,
+    find: `? (normTaskPath(script.text) === want ? script : undefined)`,
+    replace: `? script`,
     test: "tests/aiol-safe-fix-scope.test.ts",
     filter:
       "aiol task flags: a non-app task's --key= is neither reported nor rewritten",
@@ -5533,7 +5533,7 @@ export const LEDGER_1: readonly Mutation[] = [
     replace: "Object.keys(kept).length !== Object.keys(recovered.state).length",
     test: "tests/checkpoint-persist-exclude.test.ts",
     filter:
-      "checkpoint: a raw checkpoint an OLDER build wrote never hands back persist-excluded fields, and is rewritten",
+      "checkpoint: a raw checkpoint is rewritten at boot even when the app declines to restore it",
   },
   {
     what:
@@ -5897,9 +5897,9 @@ export const LEDGER_1: readonly Mutation[] = [
     what:
       "an app entry matched as a substring makes another script's task the app and safe-fix rewrites its flags",
     file: "aiol/fixes.ts",
-    find:
-      'return want !== "" && taskTokens(cmd).some((t) => normTaskPath(t) === want);',
-    replace: 'return want !== "" && cmd.includes(entry!);',
+    find: "? (normTaskPath(script.text) === want ? script : undefined)",
+    replace:
+      "? (normTaskPath(script.text).includes(want) ? script : undefined)",
     test: "tests/aiol-safe-fix-scope.test.ts",
     filter:
       "aiol task flags: an entry that is a SUBSTRING of another script's path is not that script",
@@ -6260,8 +6260,8 @@ export const LEDGER_1: readonly Mutation[] = [
     what:
       "the standalone restore drops a renamed stored field with no version bump in silence, where the server warns",
     file: "src/standalone-air.ts",
-    find: "if (drift.length > 0) {\n        console.warn(",
-    replace: "if (drift.length < 0) {\n        console.warn(",
+    find: "if (drift.length > 0) {\n          console.warn(",
+    replace: "if (drift.length < 0) {\n          console.warn(",
     test: "tests/standalone-migrate-restore.test.ts",
     filter:
       "standalone restore: a renamed field with no version bump is said, not dropped in silence",
@@ -7439,8 +7439,8 @@ export const LEDGER_1: readonly Mutation[] = [
     what:
       "testPageFetch drops the cookie the server sets — the mount after a sign-in is anonymous",
     file: "src/testing/server-test.ts",
-    find: "      } else cookies.set(name, value);",
-    replace: "      }",
+    find: "    } else jar.set(key, { name, value, path, expires });",
+    replace: "    }",
     test: "tests/auth-login-joined.test.tsx",
     filter:
       "login, joined: the form signs up, in and out against the real endpoints — cookie carried, each side reading what the other sent",

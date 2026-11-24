@@ -444,6 +444,20 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
   /** Ids of the last slice sent — to notice a slice that made no progress. */
   let _lastSliceIds: string[] = [];
   let _lastSliceBytes = 0;
+  /** Ops imported while a flush ran (see `onImport` below): the slice that
+   *  read the queue may have been the last one before they committed. Sent
+   *  when the flush ends — again if a slice carried them; the server dedups. */
+  let _importedInFlush: SyncOp[] = [];
+  function sendImported(ops: SyncOp[]): void {
+    for (const { id, hlc, cell, action, payload } of ops) {
+      sendOpPaced(enc("op", { id, hlc, cell, action, payload }), id);
+    }
+  }
+  function flushEnded(): void {
+    const ops = _importedInFlush;
+    _importedInFlush = [];
+    if (online) sendImported(ops); // offline: the reconnect carries them
+  }
   function stopFlush(): void {
     _flushing = false;
     _lastSliceIds = [];
@@ -451,6 +465,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
       clearTimeout(_flushTimer);
       _flushTimer = undefined;
     }
+    flushEnded();
   }
 
   // ── A stale refusal of a change made moments ago ──────────────────────
@@ -473,14 +488,23 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
   // `maxDrift` of slack covers the server's own clock. An op made before a
   // reload is measured by the device-clock stamp in its queue entry; one with
   // none is dropped.
+  //
+  // Only an op this build made is made again (`SyncOp._remake`), under an id
+  // derived from the old one (`REMADE`): tabs sharing the queue may each be
+  // refused it, and each that re-makes it makes the SAME op, which the server
+  // applies once. An op an older build made (imported into the queue) is
+  // left to that build's tab, which re-makes it under an id only it knows —
+  // made again here too, the change was applied twice. It is reported
+  // dropped instead.
   const REISSUE_WITHIN_MS = 24 * 3_600_000 - 2 * SYNC_DEFAULTS.maxDrift;
   let _reissueSaid = false;
-  /** Ops made by `reissueStale` — each change is made again ONCE: a clock the
-   *  refusal could not correct (no usable `serverNow` sample) would stamp the
-   *  new op just as old, and every refusal would make another. */
-  const _reissued = new Set<string>();
+  /** The suffix of a re-made op's id. Each change is made again ONCE, by any
+   *  tab: a clock the refusal could not correct (no usable `serverNow`
+   *  sample) would stamp the new op just as old, and every refusal would
+   *  make another. */
+  const REMADE = ".r";
   async function reissueStale(cell: string, opId: string): Promise<boolean> {
-    if (_reissued.delete(opId)) return false;
+    if (opId.endsWith(REMADE)) return false;
     const old = (await deps.buffer.getUnconfirmed(cell)).find((o) =>
       o.id === opId
     );
@@ -491,19 +515,15 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     // holds. It used to be dropped, losing an offline edit made before a
     // reload while still offline.
     const made = _madeAt.get(opId) ??
-      (typeof old._clientTs === "number"
+      (old._remake === 1 && typeof old._clientTs === "number"
         ? { mono: Infinity, device: old._clientTs }
         : undefined);
     if (!made) return false;
     const age = Math.max(mono() - made.mono, deviceNow() - made.device);
     if (!(age >= 0 && age < REISSUE_WITHIN_MS)) return false;
-    const id = newOpId();
+    const id = opId + REMADE;
     const hlc = clock.tick();
     const op: SyncOp = { ...old, id, hlc, confirmed: false };
-    _reissued.add(id);
-    if (_reissued.size > SYNC_DEFAULTS.pendingCap) {
-      _reissued.delete(_reissued.values().next().value!);
-    }
     _madeAt.delete(opId);
     untrackOwn(cell, opId);
     await deps.buffer.pruneStale(cell, opId);
@@ -861,6 +881,23 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
    *  answered yes for fields nobody had touched. Sync state is JSON-shaped by
    *  contract (it crosses the wire), so a structural compare is both possible
    *  and cheap — and short-circuits on identity for the common case. */
+  /** Do two arrays hold the same members, in any order? Members compare
+   *  whole (two with one identity but other fields still differ). */
+  function _sameMembers(a: unknown, b: unknown): boolean {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    const keyOf = (v: unknown): string => JSON.stringify(v) ?? String(v);
+    const count = new Map<string, number>();
+    for (const v of a) count.set(keyOf(v), (count.get(keyOf(v)) ?? 0) + 1);
+    for (const v of b) {
+      const k = keyOf(v), n = count.get(k) ?? 0;
+      if (n === 0) return false;
+      count.set(k, n - 1);
+    }
+    return true;
+  }
+
   function _sameValue(a: unknown, b: unknown): boolean {
     if (a === b) return true;
     // NaN is the one value unequal to itself; without this a NaN field read
@@ -1122,11 +1159,42 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     return next;
   }
 
+  /** A fold already done: on confirmed state `base`, the queue `ids` (in
+   *  order) gives `result` — see `handleLocalAction`. */
+  type Folded = { base: object; ids: string[]; result: RebaseResult };
+  const sameIds = (ids: string[], ops: SyncOp[]): boolean =>
+    ids.length === ops.length && ids.every((id, i) => ops[i]!.id === id);
+
+  /** The cell's optimistic view as it stands, with the confirmed state and
+   *  queue it was folded from — the last rebase's, when it describes exactly
+   *  the current queue on the current confirmed state; otherwise replayed,
+   *  without reporting or caching (the next `rebaseCell` does both). Caller
+   *  holds the cell lock. */
+  async function viewNow(
+    cell: string,
+  ): Promise<{ base: object; ids: string[]; view: Record<string, unknown> }> {
+    const confirmed = deps.getConfirmedState()[cell] ?? {};
+    const replay = notYetFolded(cell, await deps.buffer.getUnconfirmed(cell));
+    const ids = replay.map((o) => o.id);
+    const [base, lastIds, view] = _lastRebase.get(cell) ?? [];
+    if (base === confirmed && sameIds(lastIds!, replay)) {
+      return { base, ids, view: view! };
+    }
+    return {
+      base: confirmed,
+      ids,
+      view: rebase(confirmed, replay, deps.reducer).optimistic,
+    };
+  }
+
   async function rebaseCell(
     cell: string,
     /** An op the caller reports itself — see `handleLocalAction`. It is also
      *  the op whose determinism is checked, when the reducer is pure. */
     quietFor?: string,
+    /** The caller's own fold of exactly this queue, taken when it still
+     *  describes it (nothing moved in between). */
+    pre?: Folded,
   ): Promise<RebaseResult> {
     const confirmedState = deps.getConfirmedState()[cell] ?? {};
     const unconfirmed = await deps.buffer.getUnconfirmed(cell);
@@ -1158,13 +1226,16 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
         ids!.every((id, i) => replay[i]!.id === id)
       ? replay.slice(last)
       : replay;
-    const result = rebase(
-      from === replay ? confirmedState : view!,
-      from,
-      quietFor !== undefined && deps.pureReducer
-        ? checkingReducer(cell, from.findIndex((o) => o.id === quietFor))
-        : deps.reducer,
-    );
+    const result = pre !== undefined && pre.base === confirmedState &&
+        sameIds(pre.ids, replay)
+      ? pre.result
+      : rebase(
+        from === replay ? confirmedState : view!,
+        from,
+        quietFor !== undefined && deps.pureReducer
+          ? checkingReducer(cell, from.findIndex((o) => o.id === quietFor))
+          : deps.reducer,
+      );
     _lastRebase.set(cell, [
       confirmedState,
       replay.map((o) => o.id),
@@ -1359,25 +1430,24 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     op: SyncOp,
     pendingIds: Set<string>,
   ): Promise<void> {
-    // Self-origin guard — an op of ours that we are still waiting on an ack
-    // for enters confirmed state through THAT ack, and folding it here too
-    // would double it (see handleRemoteOp).
+    // An op still in the queue (`pendingIds`) — this session's own or a twin
+    // tab's — is folded HERE, at the position the server gave it, and noted
+    // as folded ahead: its ack, if one ever comes to this engine (in this
+    // batch, sorted after it, or later), confirms it without a second fold
+    // (`foldAck`), and the rebase does not replay it meanwhile
+    // (`notYetFolded`). Same rule as `foldRemoteOp`.
     //
-    // An own op we are NOT waiting on is a different thing entirely: it is our
-    // own history, from a session whose confirmed state is gone (a reload),
-    // and this response is the only place it can come back from. The server
-    // sends those only to a cursorless client — the one rebuilding from
-    // nothing (see handleSync).
+    // This session's own ops used to be skipped as "awaiting their ack". But
+    // the server serves one only when it cannot assume this engine has it: a
+    // catch-up whose cursor is still 0 (see handleSync), or an op a TWIN
+    // tab flushed under this session's prefix (`_foreign`, server-handler.ts)
+    // — and that op's ack went to the twin. When this engine's request did
+    // not carry it (its stale read of the shared queue lacked it), no ack
+    // ever came here: the ops after it folded without it, a state the server
+    // never had, and once the twin confirmed it, it was gone from this tab
+    // for good (twin-tab chaos seed 556416109; pinned by
+    // tests/sync/twin-tab-own-op-in-catchup.test.ts).
     //
-    // "Awaiting an ack" means one THIS session will get: its own op. An op of
-    // the shared queue from another tab (or an earlier page load) may never
-    // be acked to this engine, so skipping it here lost it once the other tab
-    // confirmed it — it is folded at its position instead, and its ack, if
-    // one comes, confirms it without a second fold (see `foldRemoteOp`).
-    if (isOwnSessionOp(op.id) && pendingIds.has(op.id)) {
-      logDuplicate(cell, op.id, "own-op in catch-up");
-      return Promise.resolve();
-    }
     // Dedup: the op may already have arrived via broadcast while our sync-req
     // (sent with an older cursor) was in flight — the response then contains
     // it a second time. Skipping the re-apply is the fix for that race; the
@@ -1444,7 +1514,11 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     // peers editing one note offline lost one edit with no callback and no
     // line anywhere. Same check as the live path; the view is left to the
     // batch's own rebase.
-    return pendingIds.size > 0
+    // An op from this client's OWN queue (an earlier page load's, or one a
+    // twin tab flushed) folding ahead of its ack is not remote: checked
+    // against the rest of the queue it reported the user's first edit as a
+    // conflict with their second ("a" vs "ab", nobody else writing).
+    return pendingIds.size > 0 && !pendingIds.has(op.id)
       ? conflictWork(cell, confirmed, next, op.hlc, undefined)
       : Promise.resolve();
   }
@@ -1542,7 +1616,8 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     }
     if (isDup) return;
     const optimistic = (await rebaseCell(op.cell)).optimistic;
-    if (next != null) {
+    // Not for an op from this client's own queue — see foldCatchupOp.
+    if (next != null && !queued) {
       await conflictWork(op.cell, confirmed, next, op.hlc, optimistic);
     }
   }
@@ -1660,7 +1735,14 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
             // one. Say so, once, with what to change.
             viewOfServer ??= optimistic ??
               rebase(after, unconfirmed, deps.reducer).optimistic;
-            if (!_sameValue(m.value, viewOfServer[field])) {
+            // A set merge's order is its own (older side first), the
+            // rebase's is the server's: the same members in another order
+            // are not a loss — a correct `push` warned "this method replaces
+            // the whole value".
+            const sameMembers = (strategy === "set-add" ||
+              strategy === "set-remove") &&
+              _sameMembers(m.value, viewOfServer[field]);
+            if (!sameMembers && !_sameValue(m.value, viewOfServer[field])) {
               warnViewOnlyMerge(cell, field, strategy);
             }
             if (optimistic !== undefined) {
@@ -1853,6 +1935,21 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     await Promise.all(work);
   }
 
+  // An op imported into the queue from another tab's (an older build's, or
+  // this build's localStorage fallback): no session of this tab issued it,
+  // so nothing would send it while this tab stays connected — no reconnect,
+  // no new op. The tab that queued it may have closed, offline. Unsent, it
+  // stayed queued: counted as pending though the server may hold it, and
+  // after the tombstone window reported as lost. Sent like a new op: the
+  // server applies it, or acks it as a duplicate (its ack confirms it, see
+  // `foldAck`), or refuses it again (`refuseIfRefusedBefore`). Offline, the
+  // reconnect carries it; during a flush, it waits behind it (`flushEnded`).
+  deps.buffer.onImport?.((cell, ops) => {
+    if (!online || !deps.cells[cell]) return;
+    if (_flushing) _importedInFlush.push(...ops);
+    else sendImported(ops);
+  });
+
   const engine: SyncEngine = {
     handleLocalAction(cell, action, payload) {
       return withLock(cell, async () => {
@@ -1883,6 +1980,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
           confirmed: false,
           // Durable made-at, on the clock `reissueStale` measures with.
           _clientTs: deviceNow(),
+          _remake: 1,
         };
         // A frame over the server's limit is dropped there unread: queued, this
         // op was never acked, and every catch-up carried it, was dropped, and
@@ -1896,6 +1994,39 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
               `bytes, over the server's ${limit}-byte frame limit, so it could ` +
               `never reach the server. Store less per call, or raise it with ` +
               `aio.run({ wsLimits: { maxMessageBytes: N } }).`,
+          );
+        }
+
+        // DECIDED BEFORE THE OP IS WRITTEN. A local call is decided on the
+        // local view, exactly like a plain cell's is on the server's: a method
+        // that throws rejects its caller and nothing is queued. It used to be
+        // decided after `add`, then taken back out of the queue — two writes
+        // of the queue twin tabs share, and a twin that heard the first one
+        // (its own stale write the latest) put the op back, and a flush that
+        // ran before it heard the second sent a call its app was told was
+        // refused; the server applied it. Never written, it can never be
+        // heard (pinned by tests/sync/twin-tab-refused-never-queued.test.ts).
+        //
+        // That fold IS the op's fold — the rebase after `add` takes it rather
+        // than run the method a second time (one reducer call per call: see
+        // tests/sync/local-burst-linear.test.ts), and the early warning for a
+        // method that cannot be replayed faithfully runs here, on the op's
+        // real input (see `checkingReducer`).
+        const now = await viewNow(cell);
+        const folded = rebase(
+          now.view,
+          [op],
+          deps.pureReducer ? checkingReducer(cell, 0) : deps.reducer,
+        );
+        if (folded.notApplied.some((n) => n.why === "failed")) {
+          // The method's OWN error when the host kept it — the same rejection
+          // the plain cell gives, so app code handles one error, not two.
+          const cause = deps.lastReducerError?.();
+          if (cause instanceof Error) throw cause;
+          throw new Error(
+            `[sync] ${cell}.${action} threw${
+              cause === undefined ? "" : `: ${String(cause)}`
+            } — the change was not applied and not queued.`,
           );
         }
 
@@ -1949,33 +2080,29 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
           // …but its ack may still be on the way (see `_evictedOwn`).
           noteEvictedOwn(gone.cell, gone.id);
         }
-        const { notApplied } = await rebaseCell(cell, id);
+        const { notApplied } = await rebaseCell(cell, id, {
+          base: now.base,
+          ids: [...now.ids, id],
+          result: folded,
+        });
 
-        // The method THREW for this call. On a plain cell the caller's promise
-        // rejects with the method's error and nothing is applied; here the op
-        // was queued, sent, the server's own dispatch threw too, and the
-        // caller was told SUCCESS — `await notes.add(x)` resolved for a change
-        // that was never going to exist (the rebase above already knew, and
-        // only logged it as a replay failure). A local call is decided on the
-        // local view, exactly like a plain cell's is on the server's: take the
-        // op back out before anything else sees it, and reject.
-        const failed = notApplied.find((n) => n.op.id === id);
-        if (failed?.why === "failed") {
-          untrackOwn(cell, id);
-          await deps.buffer.pruneStale(cell, id);
-          await rebaseCell(cell);
-          // The method's OWN error when the host kept it — the same rejection
-          // the plain cell gives, so app code handles one error, not two.
-          const cause = deps.lastReducerError?.();
-          if (cause instanceof Error) throw cause;
-          throw new Error(
-            `[sync] ${cell}.${action} threw${
-              cause === undefined ? "" : `: ${String(cause)}`
-            } — the change was not applied and not queued.`,
+        // The call passed on the view it was made on (above), and its op no
+        // longer replays now that it is queued: `add` evicted an op it builds
+        // on (the app heard `onDrop`), or the method does not give the same
+        // answer twice. It is NOT taken back out — that second write is the
+        // one a twin tab could have acted on (see above). It stays queued, the
+        // server decides, and a refusal reaches the app through `onRejected`.
+        if (notApplied.some((n) => n.op.id === id && n.why === "failed")) {
+          log.error(
+            "sync",
+            `${cell}.${action}: op ${id} passed when called but fails now ` +
+              `that it is queued (an op it builds on was dropped, or the ` +
+              `method is not deterministic). It stays queued; the server ` +
+              `decides (onRejected).`,
           );
         }
         // The early warning for a method that cannot be replayed faithfully
-        // ran inside the rebase above, on the op's real input (see
+        // ran with the op's fold above, on the op's real input (see
         // `checkingReducer`). The resync itself waits for the ack (see
         // `reduceChecked`).
 
@@ -2026,9 +2153,43 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
           );
           return;
         }
+        if (reason.startsWith(STALE_OP_REASON)) {
+          // Made again already — by a twin tab sharing the queue, or by this
+          // one on an earlier copy of the refusal: the change is kept.
+          const remade = opId + REMADE;
+          if (
+            alreadyApplied(cell, remade) ||
+            (_foldedAhead.get(cell)?.has(remade) ?? false) ||
+            (await deps.buffer.getUnconfirmed(cell)).some((o) =>
+              o.id === remade
+            )
+          ) {
+            _madeAt.delete(opId);
+            untrackOwn(cell, opId);
+            await deps.buffer.pruneStale(cell, opId); // if still queued here
+            await rebaseCell(cell);
+            deps.log?.debug?.(
+              `[sync] ${cell}: the server refused op ${opId} as stale — ` +
+                `already made again as ${remade}`,
+            );
+            return;
+          }
+          if (await reissueStale(cell, opId)) return;
+        }
+        // Another tab's op, already gone from the shared queue: that tab got
+        // the same refusal and dealt with it (a stale op is re-made there and
+        // applied). Reporting it here as rejected — "the change can be made
+        // again" — invited the user to make a change twice that was kept.
         if (
-          reason.startsWith(STALE_OP_REASON) && await reissueStale(cell, opId)
-        ) return;
+          !isOwnSessionOp(opId) &&
+          !(await deps.buffer.getUnconfirmed(cell)).some((o) => o.id === opId)
+        ) {
+          deps.log?.debug?.(
+            `[sync] ${cell}: the server refused op ${opId} (${reason}) — ` +
+              `another tab's, no longer queued here; that tab handles it`,
+          );
+          return;
+        }
         _madeAt.delete(opId);
         untrackOwn(cell, opId);
         // Drop the rejected op — it will never be confirmed. A refusal for
@@ -2679,6 +2840,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
         // op queued behind it (new ops wait for the flush). The watchdog asks
         // again — which also re-sends this slice.
         if (more) _armCatchupWatchdog();
+        else flushEnded(); // after the last slice: in the order they were made
       } catch {
         for (const c of resync) _resyncWanted.add(c);
         stopFlush();
@@ -2712,8 +2874,10 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     },
     dispose() {
       _clearCatchupTimer();
+      _importedInFlush = []; // nothing is sent once disposed
       stopFlush();
       resetPacing();
+      deps.buffer.dispose?.(); // its storage's listener and connection
       if (_resyncTimer !== undefined) {
         clearTimeout(_resyncTimer);
         _resyncTimer = undefined;

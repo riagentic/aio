@@ -24,8 +24,8 @@ import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
 import { accountEnv } from "./e2e-app-harness.ts";
 import { spec } from "./module-spec-helper.ts";
 import { AIO, DRAFT } from "./cpace-vectors.ts";
+import { ELECTRON_BIN, ELECTRON_MISSING } from "./electron-test-runtime.ts";
 
-const ELECTRON_BIN = "node_modules/.bin/electron";
 const REPO_CONFIG = new URL("../deno.json", import.meta.url).pathname;
 
 const hasElectron = (() => {
@@ -39,7 +39,7 @@ const hasElectron = (() => {
 
 function windowSkip(): string | null {
   if (Deno.build.os !== "linux") return "linux (nested X display)";
-  if (!hasElectron) return "Electron not installed";
+  if (!hasElectron) return ELECTRON_MISSING;
   if (!Deno.env.get("DISPLAY") && !Deno.env.get("WAYLAND_DISPLAY")) {
     return "no display";
   }
@@ -309,6 +309,18 @@ Deno.test({
       await until(
         "the connect page",
         async () => (await page())?.url.startsWith("data:text/html") || null,
+        () => clientErr,
+      );
+      // …and LOADED, as a person's click finds it. The URL is the target's
+      // from the start of its navigation: a pair sent then interrupts the
+      // page's load, and the refusal written into its 'err' line has no page
+      // to land on (3 of 5 runs, alone on 4 cores).
+      await until(
+        "the connect page's error line",
+        async () =>
+          await evalIn(
+              "document.readyState === 'complete' && !!document.getElementById('err')",
+            ) === true || null,
         () => clientErr,
       );
       const info = { host: "127.0.0.1", port: p, tls: true, pin };

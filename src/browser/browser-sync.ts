@@ -23,10 +23,8 @@ import {
 } from "../sync/op-buffer.ts";
 import { REDUCER_FAILED, type SyncReducerResult } from "../sync/rebase.ts";
 import { diagEmit } from "../diagnostics/diagnostic-bus.ts";
-import {
-  createLocalStorageOpStorage,
-  syncStoragePrefix,
-} from "../sync/browser-storage.ts";
+import { syncStoragePrefix } from "../sync/browser-storage.ts";
+import { createSyncOpStorage } from "../sync/idb-storage.ts";
 import type { OpRejectedMessage, SyncConfig } from "../sync/types.ts";
 import { resolveSyncCells } from "./sync-cells.ts";
 import { getRegisteredCells } from "../state/cell-reactive.ts";
@@ -484,7 +482,7 @@ export function initBrowserSync(
     // evicted under backpressure) was invisible to the app AND to the console
     //. Report it: loudly, once per op, with the cell and action.
     buffer: createOpBuffer(
-      createLocalStorageOpStorage(syncStoragePrefix(appScope())),
+      createSyncOpStorage(syncStoragePrefix(appScope())),
       {
         // A cell's `sync: { offline: { retention } }` reaches the eviction rule
         // HERE — it was normalized, typed and documented, and then read by

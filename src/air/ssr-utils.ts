@@ -115,6 +115,7 @@ export function rawTextContent(
   tag: string,
   text: string,
   dev: boolean,
+  inNoscript = false,
 ): string {
   // The HTML tokenizer ends raw text at `</` IMMEDIATELY followed by the tag
   // name (any case) and then whitespace, `/` or `>`. `</ script>` is therefore
@@ -124,6 +125,15 @@ export function rawTextContent(
     ? `[aio] <${tag}> content contains a literal "</${tag}", which ` +
       `ends the element — raw text has no escape for it. Split the string ` +
       `(e.g. "<\\/${tag}") or move it out of the ${tag} tag.`
+    // Inside a `<noscript>` (any depth) a browser with scripting ON reads the
+    // whole noscript as raw text up to `</noscript`, so that ends it too, and
+    // what follows is LIVE markup.
+    : inNoscript && /<\/noscript/i.test(text)
+    ? `[aio] <${tag}> inside <noscript> contains a literal "</noscript", ` +
+      `which ends the noscript in a browser with scripting on — what ` +
+      `follows runs as markup, and raw text has no escape for it. Split the ` +
+      `string (e.g. "<\\/noscript" in a script, "\\3c /noscript" in CSS) or ` +
+      `move the ${tag} out of the noscript.`
     : tag === "script" && endsScriptDoubleEscaped(text)
     ? `[aio] <script> content contains "<!--" and then "<script", after ` +
       `which the HTML parser no longer ends the element at its closing tag ` +
@@ -136,8 +146,39 @@ export function rawTextContent(
   return escapeHtml(text);
 }
 
+/** Marks a server-render scope as inside a `<noscript>` (see
+ *  {@linkcode rawTextContent}). Lexical, like the rest of the scope, so two
+ *  interleaved streams never see each other's. */
+const _NOSCRIPT: unique symbol = Symbol("aio.ssrNoscript");
+
+/** @internal The scope the children of `tag` render in: `scope`, marked when
+ *  `tag` is a `<noscript>`. */
+export function ssrChildScope<S extends ReadonlyMap<symbol, unknown> | null>(
+  scope: S,
+  tag: string,
+): S {
+  if (tag !== "noscript" || scope?.has(_NOSCRIPT)) return scope;
+  return new Map(scope ?? []).set(_NOSCRIPT, true) as unknown as S;
+}
+
+/** @internal Whether `scope` is inside a `<noscript>`. */
+export function ssrInNoscript(
+  scope: ReadonlyMap<symbol, unknown> | null,
+): boolean {
+  return scope?.has(_NOSCRIPT) ?? false;
+}
+
+// `<` and `>` are escaped too, though a quoted attribute value never needs it
+// in normal markup: inside a raw-text parent — `<noscript>` for a browser with
+// scripting on, `<noembed>`, `<noframes>`, `<xmp>`, `<iframe>` — the parser
+// does not see attributes at all, only text up to `</noscript`. A value
+// holding `</noscript><img src=x onerror=…>` ended the element there and
+// shipped live markup from app/user data. Escaped, the same bytes are inert in
+// both parser modes and decode to the identical attribute value (React does
+// the same).
 export function escapeAttr(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/'/g, "&#x27;").replace(/`/g, "&#96;")
     .replace(/\n/g, "&#xa;").replace(/\r/g, "&#xd;"); // AIO-277: escape newlines
 }

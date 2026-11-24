@@ -1643,8 +1643,16 @@ export async function runTrojanGet(
  *  into `rm -rf $HOME`.
  *
  *  Leading `.` is excluded on purpose: that is what makes `.`, `..` and
- *  `../../..` unrepresentable rather than merely unlikely. */
-export const APP_NAME_RE = /^[a-z0-9][a-z0-9._-]*$/i;
+ *  `../../..` unrepresentable rather than merely unlikely.
+ *
+ *  So is a TRAILING `.`, on every OS (one rule): Win32 strips it from each
+ *  path segment, so on Windows `…\Programs\notes.` IS `…\Programs\notes`.
+ *  `am remove notes.` passed this check, missed the "notes is running" guard
+ *  (appId `notes` is not the string `notes.`), reached notes' install through
+ *  the folded path and deleted it. No installed name ends in `.` — an install
+ *  is named by the slug, which never keeps one. (`am create` names a new
+ *  project, not an install: {@link createNameCheck} only warns off Windows.) */
+export const APP_NAME_RE = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?$/i;
 
 /** `null` when `name` is a plain app name, else the refusal — cause AND fix. */
 export function appNameError(name: string, verb: string): string | null {
@@ -1652,10 +1660,36 @@ export function appNameError(name: string, verb: string): string | null {
   return `"${name}" is not an app name — ${verb} takes the NAME of an ` +
     `installed app, never a path.\n` +
     `  A name starts with a letter or digit, then letters, digits, '-', ` +
-    `'_', '.'\n` +
+    `'_', '.', and does not end in '.'\n` +
+    `  (Windows drops a trailing '.': "notes." would be "notes")\n` +
     `  (".", ".." and "a/b" are refused because join() normalizes them: ` +
     `am remove .. would delete $HOME)\n` +
     `  fix: am installed   # lists the names this machine has`;
+}
+
+/** `am create`'s name rule: `{ error }`, `{ warning }` or `{}`. A trailing
+ *  `.` is refused on Windows (the folder would be the name without it); off
+ *  Windows `am create notes.` made a project through 1.0.27, so it is warned
+ *  there instead. Pure over `os`. */
+export function createNameCheck(
+  name: string,
+  os: string = Deno.build.os,
+): { error?: string; warning?: string } {
+  const lenient = os !== "windows" && name.endsWith(".");
+  const base = name.replace(/\.+$/, "");
+  if (!APP_NAME_RE.test(lenient ? base : name)) {
+    return {
+      error:
+        `invalid project name '${name}' — start with a letter/digit, then letters, digits, '-', '_', '.', and do not end in '.'`,
+    };
+  }
+  return lenient
+    ? {
+      warning: `project name '${name}' ends in '.' — Windows drops it ` +
+        `('${base}'), so this project's folder cannot be checked out there. ` +
+        `It is created here; prefer: am create ${base}`,
+    }
+    : {};
 }
 
 // `RESERVED_APP_NAMES` lives with the home rule it protects (app-dirs.ts),

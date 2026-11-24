@@ -8,6 +8,8 @@ import { createUDSListener } from "../src/server/aio.ts";
 import { connectCli, connectCliUDS } from "../src/server/cli-client.ts";
 import { join } from "@std/path";
 import { localEndpoint, localIdle } from "./local-endpoint-helper.ts";
+import { freePort } from "../src/testing/server-test.ts";
+import { tempDir } from "../src/testing/temp-dir.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -21,7 +23,7 @@ async function waitFor(fn: () => boolean, ms = 3000): Promise<void> {
 
 /** Create temp dir with minimal dist stub (required by createServer in prod mode) */
 async function makeTempBase(): Promise<string> {
-  const dir = await Deno.makeTempDir();
+  const dir = await tempDir("app-modes");
   await Deno.mkdir(join(dir, "dist"), { recursive: true });
   await Deno.writeTextFile(
     join(dir, "dist", "app.js"),
@@ -51,7 +53,8 @@ function createApp(initial: Record<string, unknown>) {
 }
 
 // Each test gets a unique port to avoid conflicts
-const P = 19900;
+const PORTS = Array.from({ length: 11 }, () => freePort());
+const port = (i: number): number => PORTS[i]!;
 
 // =====================================================================
 // MODE 1: Browser Local — HTTP + WS on localhost, no auth
@@ -62,7 +65,7 @@ Deno.test("mode: browser local — serve HTML + WS state sync", async () => {
   const app = createApp({ count: 0, label: "browser-local" });
 
   const server = createServer({
-    port: P + 1,
+    port: port(1),
     title: "Browser Local",
     getUIState: () => app.getState(),
     dispatch: (a) => app.dispatch(a),
@@ -76,14 +79,14 @@ Deno.test("mode: browser local — serve HTML + WS state sync", async () => {
 
   try {
     // HTTP serves HTML
-    const html = await fetch(`http://127.0.0.1:${P + 1}`);
+    const html = await fetch(`http://127.0.0.1:${port(1)}`);
     assertEquals(html.status, 200);
     const body = await html.text();
     assertEquals(body.includes("<!DOCTYPE html>"), true);
     assertEquals(body.includes("Browser Local"), true);
 
     // WS connects and receives initial state
-    const ws = new WebSocket(`ws://127.0.0.1:${P + 1}/ws`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port(1)}/ws`);
     const messages: string[] = [];
     ws.onmessage = (e) => {
       if (typeof e.data === "string") messages.push(e.data);
@@ -165,7 +168,7 @@ Deno.test("mode: cli local — headless server + connectCli state sync", async (
   const app = createApp({ count: 0, label: "cli-local" });
 
   const server = createServer({
-    port: P + 3,
+    port: port(3),
     title: "CLI Local",
     getUIState: () => app.getState(),
     dispatch: (a) => app.dispatch(a),
@@ -179,7 +182,7 @@ Deno.test("mode: cli local — headless server + connectCli state sync", async (
 
   try {
     const cli = connectCli<{ count: number; label: string }>(
-      `http://127.0.0.1:${P + 3}`,
+      `http://127.0.0.1:${port(3)}`,
     );
     const state = await cli.ready;
     assertEquals(state.count, 0);
@@ -209,7 +212,7 @@ Deno.test("mode: service local — headless server, trojan control OFF in prod",
   const app = createApp({ count: 10, label: "service-local" });
 
   const server = createServer({
-    port: P + 4,
+    port: port(4),
     title: "Service Local",
     getUIState: () => app.getState(),
     dispatch: (a) => app.dispatch(a),
@@ -230,7 +233,9 @@ Deno.test("mode: service local — headless server, trojan control OFF in prod",
     // The trojan control plane is DEV-ONLY — a prod service exposes none of it,
     // even from localhost. Read, control, and config routes all 404.
     for (const route of ["state", "config", "metrics", "dispatch"]) {
-      const r = await fetch(`http://127.0.0.1:${P + 4}/__aio/trojan/${route}`);
+      const r = await fetch(
+        `http://127.0.0.1:${port(4)}/__aio/trojan/${route}`,
+      );
       assertEquals(r.status, 404, `trojan/${route} must be 404 in prod`);
       await r.body?.cancel();
     }
@@ -238,7 +243,7 @@ Deno.test("mode: service local — headless server, trojan control OFF in prod",
     // The headless service still serves its app over the NORMAL client
     // protocol — control is a WS dispatch, not a debug backdoor.
     const cli = connectCli<{ count: number; label: string }>(
-      `http://127.0.0.1:${P + 4}`,
+      `http://127.0.0.1:${port(4)}`,
     );
     const s = await cli.ready;
     assertEquals(s.count, 10);
@@ -263,7 +268,7 @@ Deno.test("mode: browser remote — expose + token auth", async () => {
   const app = createApp({ count: 0, label: "browser-remote" });
 
   const server = createServer({
-    port: P + 5,
+    port: port(5),
     title: "Browser Remote",
     getUIState: () => app.getState(),
     dispatch: (a) => app.dispatch(a),
@@ -279,30 +284,32 @@ Deno.test("mode: browser remote — expose + token auth", async () => {
 
   try {
     // No token → 401
-    const noAuth = await fetch(`http://127.0.0.1:${P + 5}`);
+    const noAuth = await fetch(`http://127.0.0.1:${port(5)}`);
     assertEquals(noAuth.status, 401);
     await noAuth.body?.cancel();
 
     // Token via query → 200
-    const withToken = await fetch(`http://127.0.0.1:${P + 5}?token=${token}`);
+    const withToken = await fetch(
+      `http://127.0.0.1:${port(5)}?token=${token}`,
+    );
     assertEquals(withToken.status, 200);
     const body = await withToken.text();
     assertEquals(body.includes("<!DOCTYPE html>"), true);
 
     // Token via header → 200
-    const withHeader = await fetch(`http://127.0.0.1:${P + 5}`, {
+    const withHeader = await fetch(`http://127.0.0.1:${port(5)}`, {
       headers: { "Authorization": `Bearer ${token}` },
     });
     assertEquals(withHeader.status, 200);
     await withHeader.body?.cancel();
 
     // Wrong token → 401
-    const wrongToken = await fetch(`http://127.0.0.1:${P + 5}?token=wrong`);
+    const wrongToken = await fetch(`http://127.0.0.1:${port(5)}?token=wrong`);
     assertEquals(wrongToken.status, 401);
     await wrongToken.body?.cancel();
 
     // WS with token
-    const ws = new WebSocket(`ws://127.0.0.1:${P + 5}/ws?token=${token}`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port(5)}/ws?token=${token}`);
     const messages: string[] = [];
     ws.onmessage = (e) => {
       if (typeof e.data === "string") messages.push(e.data);
@@ -334,7 +341,7 @@ Deno.test("mode: electron remote — expose + token, thin client via WS", async 
   const app = createApp({ count: 5, label: "electron-remote" });
 
   const server = createServer({
-    port: P + 6,
+    port: port(6),
     title: "Electron Remote",
     getUIState: () => app.getState(),
     dispatch: (a) => app.dispatch(a),
@@ -350,7 +357,7 @@ Deno.test("mode: electron remote — expose + token, thin client via WS", async 
 
   try {
     const cli = connectCli<{ count: number; label: string }>(
-      `http://127.0.0.1:${P + 6}`,
+      `http://127.0.0.1:${port(6)}`,
       { token },
     );
     const state = await cli.ready;
@@ -379,7 +386,7 @@ Deno.test("mode: cli remote — expose + token auth + connectCli", async () => {
   const app = createApp({ count: 0, label: "cli-remote" });
 
   const server = createServer({
-    port: P + 7,
+    port: port(7),
     title: "CLI Remote",
     getUIState: () => app.getState(),
     dispatch: (a) => app.dispatch(a),
@@ -395,7 +402,7 @@ Deno.test("mode: cli remote — expose + token auth + connectCli", async () => {
 
   try {
     const cli = connectCli<{ count: number; label: string }>(
-      `http://127.0.0.1:${P + 7}`,
+      `http://127.0.0.1:${port(7)}`,
       { token },
     );
     const state = await cli.ready;
@@ -428,7 +435,7 @@ Deno.test("mode: service remote — expose + token; app reachable, trojan contro
   const app = createApp({ count: 42, label: "service-remote" });
 
   const server = createServer({
-    port: P + 8,
+    port: port(8),
     title: "Service Remote",
     getUIState: () => app.getState(),
     dispatch: (a) => app.dispatch(a),
@@ -449,7 +456,7 @@ Deno.test("mode: service remote — expose + token; app reachable, trojan contro
 
   try {
     // Main HTTP requires auth.
-    const noAuth = await fetch(`http://127.0.0.1:${P + 8}`);
+    const noAuth = await fetch(`http://127.0.0.1:${port(8)}`);
     assertEquals(noAuth.status, 401);
     await noAuth.body?.cancel();
 
@@ -457,14 +464,14 @@ Deno.test("mode: service remote — expose + token; app reachable, trojan contro
     // token. A control plane that reads raw state / dispatches is never exposed
     // by a prod service, token or not.
     const troj = await fetch(
-      `http://127.0.0.1:${P + 8}/__aio/trojan/state?token=${token}`,
+      `http://127.0.0.1:${port(8)}/__aio/trojan/state?token=${token}`,
     );
     assertEquals(troj.status, 404);
     await troj.body?.cancel();
 
     // The APP itself is reachable remotely with the token (that is the point of
     // --expose) — the client protocol is the supported control surface.
-    const cli = connectCli<{ count: number }>(`http://127.0.0.1:${P + 8}`, {
+    const cli = connectCli<{ count: number }>(`http://127.0.0.1:${port(8)}`, {
       token,
     });
     const s = await cli.ready;
@@ -495,7 +502,7 @@ Deno.test("mode: multi-user — different users see different state", async () =
   };
 
   const server = createServer({
-    port: P + 9,
+    port: port(9),
     title: "Multi-User",
     getUIState: (user) => {
       const s = app.getState();
@@ -515,7 +522,7 @@ Deno.test("mode: multi-user — different users see different state", async () =
   try {
     // Admin sees everything
     const adminCli = connectCli<{ count: number; secret?: string }>(
-      `http://127.0.0.1:${P + 9}`,
+      `http://127.0.0.1:${port(9)}`,
       { token: "admin-tok" },
     );
     const adminState = await adminCli.ready;
@@ -524,7 +531,7 @@ Deno.test("mode: multi-user — different users see different state", async () =
 
     // Viewer sees filtered state
     const viewerCli = connectCli<{ count: number; secret?: string }>(
-      `http://127.0.0.1:${P + 9}`,
+      `http://127.0.0.1:${port(9)}`,
       { token: "viewer-tok" },
     );
     const viewerState = await viewerCli.ready;
@@ -532,7 +539,7 @@ Deno.test("mode: multi-user — different users see different state", async () =
     assertEquals(viewerState.secret, undefined);
 
     // No token → 401
-    const noAuth = await fetch(`http://127.0.0.1:${P + 9}`);
+    const noAuth = await fetch(`http://127.0.0.1:${port(9)}`);
     assertEquals(noAuth.status, 401);
     await noAuth.body?.cancel();
 
@@ -569,14 +576,15 @@ Deno.test({
       },
     });
 
+    const base = await tempDir("app-modes");
     const app = await aio.run({
       cells: [counter],
       appId: "test-app-modes",
       client: "server-only",
       persist: false,
       singleton: false,
-      port: P + 10,
-      baseDir: await Deno.makeTempDir(),
+      port: port(10),
+      baseDir: base,
     });
 
     type AppState = { counter: { count: number } };
@@ -600,7 +608,7 @@ Deno.test({
 
       // connectCli against the live server
       const cli = connectCli<{ counter: { count: number } }>(
-        `http://127.0.0.1:${P + 10}`,
+        `http://127.0.0.1:${port(10)}`,
       );
       const s = await cli.ready;
       assertEquals(s.counter.count, 0);
@@ -613,6 +621,7 @@ Deno.test({
       cli.close();
     } finally {
       await app.close();
+      await Deno.remove(base, { recursive: true });
     }
   },
 });

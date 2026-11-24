@@ -17,8 +17,9 @@ async function withHold(
   fn: (dir: string, pid: number) => Promise<void>,
 ): Promise<void> {
   const sandbox = await tempDir("amui-hold-");
-  const dir = `${sandbox}/proj`;
-  await Deno.mkdir(dir);
+  await Deno.mkdir(`${sandbox}/proj`);
+  // amui lists a project under its physical path — the OS's spelling.
+  const dir = Deno.realPathSync(`${sandbox}/proj`);
   await Deno.writeTextFile(
     `${dir}/deno.json`,
     JSON.stringify({ name: "held", imports: { aio: "../mod.ts" } }),

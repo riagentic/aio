@@ -18,8 +18,8 @@ const App = () => (
 mount(document.getElementById("root")!, App);
 ```
 
-Zero external dependencies. A page that renders an aio component downloads **85
-KB gzipped** (74 KB brotli); the counter app — that page plus one cell — is **89
+Zero external dependencies. A page that renders an aio component downloads **88
+KB gzipped** (76 KB brotli); the counter app — that page plus one cell — is **89
 KB gzipped** (77 KB brotli). That is the whole client: the renderer, the signal
 runtime, the WebSocket protocol, the offline queue and the CRDT merge, not a
 view layer you then add a store and a transport to. `deno task bench:bundle`

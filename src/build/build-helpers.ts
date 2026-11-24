@@ -41,6 +41,23 @@ const APPIMAGETOOL_HASHES: Record<string, string> = {
   i686: "7ad9ff47c203aae0149b18f6df9e3018b2e2f470ea644a0413e3ded39e9e3bdb",
 };
 
+/** The AppImage runtime release every AppImage is built with — the ELF that
+ *  becomes the first bytes of the shipped file and mounts the rest.
+ *
+ *  appimagetool does not carry it: without `--runtime-file` it downloads the
+ *  rolling `continuous` runtime on EVERY build, unpinned and unchecked — a
+ *  GitHub hiccup failed the build, and the bytes that start every shipped
+ *  AppImage were whatever upstream had built last. A dated tag is immutable,
+ *  and its hashes are GitHub's per-asset `digest` (bump as for appimagetool,
+ *  from `repos/AppImage/type2-runtime/releases/tags/<tag>`). */
+const APPIMAGE_RUNTIME_VERSION = "20251108";
+const APPIMAGE_RUNTIME_HASHES: Record<string, string> = {
+  x86_64: "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d",
+  aarch64: "00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444",
+  armhf: "e9060d37577b8a29914ec12d8740add24e19ff29012fb1fa0f60daf62db0688d",
+  i686: "e72ea0b140a0a16e680713238a6f30aad278b62c4ca17919c554864124515498",
+};
+
 /** `Deno.chmod`, on the platforms that have one.
  *
  *  THE spelling for this in the build. `Deno.chmod` is not implemented on
@@ -721,37 +738,71 @@ export async function ensureAppimagetool(
   const suffix = expectedHash
     ? APPIMAGETOOL_VERSION
     : `${APPIMAGETOOL_VERSION}-unverified`;
-  const toolPath = join(cacheDir, `appimagetool-${arch}-${suffix}`);
+  return await cachedPinnedElf(
+    `appimagetool ${APPIMAGETOOL_VERSION} (${arch})`,
+    `https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-${arch}.AppImage`,
+    expectedHash,
+    join(cacheDir, `appimagetool-${arch}-${suffix}`),
+  );
+}
 
+/** Download + cache the pinned AppImage runtime for `arch`
+ *  ({@link APPIMAGE_RUNTIME_VERSION}); `undefined` for an arch with no pinned
+ *  hash, reachable only under the `AIO_DEV=1` bypass — appimagetool then
+ *  fetches its own, as it did before the pin. */
+export async function ensureAppimageRuntime(
+  arch: string,
+  cacheDir: string,
+): Promise<string | undefined> {
+  const expectedHash = APPIMAGE_RUNTIME_HASHES[arch];
+  if (!expectedHash) return undefined;
+  await Deno.mkdir(cacheDir, { recursive: true });
+  return await cachedPinnedElf(
+    `AppImage runtime ${APPIMAGE_RUNTIME_VERSION} (${arch})`,
+    `https://github.com/AppImage/type2-runtime/releases/download/${APPIMAGE_RUNTIME_VERSION}/runtime-${arch}`,
+    expectedHash,
+    join(cacheDir, `appimage-runtime-${arch}-${APPIMAGE_RUNTIME_VERSION}`),
+  );
+}
+
+/** `path` when it holds the pinned bytes; else download `url`, check it is
+ *  an ELF with `expectedHash` and cache it there. A cache hit is re-verified,
+ *  never trusted. No hash = the `AIO_DEV=1` bypass: kept under its own path by
+ *  the caller and warned. Any failure ends the build, named. */
+async function cachedPinnedElf(
+  what: string,
+  url: string,
+  expectedHash: string | undefined,
+  path: string,
+): Promise<string> {
   try {
-    const cached = await Deno.readFile(toolPath);
-    if (!expectedHash) return toolPath; // dev bypass, own key
+    const cached = await Deno.readFile(path);
+    if (!expectedHash) return path; // dev bypass, own key
     if (await sha256Hex(cached) === expectedHash) {
-      console.log("[appimage] ✓ cached appimagetool verified");
-      return toolPath;
+      console.log(`[appimage] ✓ cached ${what} verified`);
+      return path;
     }
     console.warn(
-      "[appimage] ⚠ cached appimagetool failed verification — re-downloading",
+      `[appimage] ⚠ cached ${what} failed verification — re-downloading`,
     );
-    await Deno.remove(toolPath).catch(() => {});
+    await Deno.remove(path).catch(() => {});
   } catch { /* not cached — download */ }
 
-  console.log(
-    `[appimage] downloading appimagetool ${APPIMAGETOOL_VERSION} (${arch})...`,
-  );
-  const url =
-    `https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-${arch}.AppImage`;
-  const resp = await fetch(url);
+  console.log(`[appimage] downloading ${what}...`);
+  const resp = await fetch(url).catch((e) => {
+    console.error(`[appimage] ✗ failed to download ${what}: ${e} ${url}`);
+    Deno.exit(1);
+  });
   if (!resp.ok) {
     console.error(
-      `[appimage] ✗ failed to download appimagetool: ${resp.status} ${url}`,
+      `[appimage] ✗ failed to download ${what}: ${resp.status} ${url}`,
     );
     Deno.exit(1);
   }
   const bytes = new Uint8Array(await resp.arrayBuffer());
 
   if (!isElf(bytes)) {
-    console.error("[appimage] ✗ downloaded file is not a valid ELF binary");
+    console.error(`[appimage] ✗ downloaded ${what} is not a valid ELF binary`);
     Deno.exit(1);
   }
 
@@ -759,21 +810,21 @@ export async function ensureAppimagetool(
     const hashHex = await sha256Hex(bytes);
     if (hashHex !== expectedHash) {
       console.error(
-        `[appimage] ✗ integrity check failed: expected ${expectedHash}, got ${hashHex}`,
+        `[appimage] ✗ integrity check failed for ${what}: expected ${expectedHash}, got ${hashHex}`,
       );
       Deno.exit(1);
     }
-    console.log("[appimage] ✓ integrity check passed");
+    console.log(`[appimage] ✓ integrity check passed (${what})`);
   } else {
     console.warn(
       "[appimage] ⚠ AIO_DEV=1 — skipping integrity check. DO NOT use for releases.",
     );
   }
 
-  await Deno.writeFile(toolPath, bytes);
-  await chmodIfSupported(toolPath, 0o755);
-  console.log("[appimage] ✓ appimagetool cached");
-  return toolPath;
+  await Deno.writeFile(path, bytes);
+  await chmodIfSupported(path, 0o755);
+  console.log(`[appimage] ✓ ${what} cached`);
+  return path;
 }
 
 /** Move a built artifact — a file, or a directory artifact (`web`,
@@ -813,16 +864,18 @@ export async function moveArtifact(
 /** Pack `appDir` into the AppImage `out`. THE call both AppImage builds make,
  *  so the tree is normalized ({@link normalizeArtifactModes}) and the tool is
  *  run the same way (see {@link appimageEnv}) wherever one is assembled.
- *  False when the tool failed — it has printed why. */
+ *  `runtime`: the pinned runtime ({@link ensureAppimageRuntime}); absent, the
+ *  tool fetches its own. False when the tool failed — it has printed why. */
 export async function runAppimagetool(
   toolPath: string,
   appDir: string,
   out: string,
   arch: string,
+  runtime?: string,
 ): Promise<boolean> {
   await normalizeArtifactModes(appDir);
   const r = await new Deno.Command(toolPath, {
-    args: [appDir, out],
+    args: [...(runtime ? ["--runtime-file", runtime] : []), appDir, out],
     stdout: "inherit",
     stderr: "inherit",
     env: appimageEnv(arch),

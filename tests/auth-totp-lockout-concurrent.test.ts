@@ -81,7 +81,16 @@ Deno.test("totp: a concurrent burst of wrong codes gets the lockout's five tries
         JSON.stringify(tally)
       }`,
     );
-    assertEquals(tally["423:account_locked"], 15, JSON.stringify(tally));
+    // The other fifteen are refused unchecked: `account_locked`, or — for a
+    // guess that reached the route after the lock purged the account's
+    // pending tokens (auth-users.ts `fail`) — `pending_expired`. Which of the
+    // two is arrival order: under load the burst lands spread out.
+    assertEquals(
+      (tally["423:account_locked"] ?? 0) +
+        (tally["401:pending_expired"] ?? 0),
+      15,
+      JSON.stringify(tally),
+    );
     assert(results.every((r) => !r.j?.token), "no burst guess signs in");
     const after = await post("login", {
       id: "tina",

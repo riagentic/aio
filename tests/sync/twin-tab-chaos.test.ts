@@ -34,7 +34,8 @@
 // storm).
 //
 // Replay one episode: TWIN_CHAOS_SEED=<seed> (add TWIN_CHAOS_TRACE=1 for the
-// frame log); widen a sweep with TWIN_CHAOS_EPISODES=<n>.
+// frame log); widen a sweep with TWIN_CHAOS_EPISODES=<n>. TWIN_CHAOS_IDB=1
+// replays on the IndexedDB queue (the browser's) instead of localStorage.
 import { assert } from "@std/assert";
 import { fuzzEnvInt } from "../fuzz-seed.ts";
 import { createServerSyncHandler } from "../../src/sync/server-handler.ts";
@@ -53,6 +54,8 @@ import {
 } from "../../src/protocol/protocol-version.ts";
 import { createTestDb } from "./_test-db.ts";
 import { tabViews } from "./_tab-views.ts";
+import { fakeIndexedDB, withIndexedDB } from "./_fake-idb.ts";
+import { createSyncOpStorage } from "../../src/sync/idb-storage.ts";
 
 type State = { items: string[] };
 type Frame = { t: string; d: Record<string, unknown> };
@@ -114,7 +117,13 @@ interface Stats {
   dies: number;
 }
 
-async function episode(seed: number, stats: Stats): Promise<string[]> {
+async function episode(
+  seed: number,
+  stats: Stats,
+  idb: boolean,
+): Promise<string[]> {
+  // The queue the browser uses: every tab's storage is one IndexedDB.
+  using _idb = idb ? withIndexedDB(fakeIndexedDB()) : undefined;
   const rnd = mulberry32(seed);
   const pick = <T>(xs: T[]): T => xs[Math.floor(rnd() * xs.length)]!;
   const trace = Deno.env.get("TWIN_CHAOS_TRACE") === "1";
@@ -181,7 +190,11 @@ async function episode(seed: number, stats: Stats): Promise<string[]> {
   }
 
   function addTab(profile: string): Tab {
-    const { idx, s } = ls.open(`q-${profile}`, !stale);
+    const { idx, s } = ls.open(
+      `q-${profile}`,
+      !stale,
+      idb ? createSyncOpStorage : undefined,
+    );
     const buffer = createOpBuffer(s);
     const t = {
       name: `${profile}#${tabs.length}`,
@@ -449,7 +462,11 @@ async function episode(seed: number, stats: Stats): Promise<string[]> {
 // regression is caught in the first four rather than on average).
 const HARDCODED_SEEDS = [9001, 9004, 9025, 9030];
 
-Deno.test("sync twin-tab chaos: tabs sharing a queue converge on the server's state", async () => {
+// aio-ok: sweep() asserts every episode's problems are none, and its coverage
+Deno.test("sync twin-tab chaos: tabs sharing a queue converge on the server's state", () =>
+  sweep(Deno.env.get("TWIN_CHAOS_IDB") === "1"));
+
+async function sweep(idb: boolean): Promise<void> {
   const stats: Stats = {
     refused: 0,
     twins: 0,
@@ -459,11 +476,12 @@ Deno.test("sync twin-tab chaos: tabs sharing a queue converge on the server's st
   };
   const hasEnv = Deno.env.get("TWIN_CHAOS_SEED") !== undefined;
   const run = async (seed: number) => {
-    const problems = await episode(seed, stats);
+    const problems = await episode(seed, stats, idb);
     assert(
       problems.length === 0,
       `seed ${seed}: ${problems.join(" | ")}\nreplay with: ` +
-        `TWIN_CHAOS_SEED=${seed} deno test -A tests/sync/twin-tab-chaos.test.ts`,
+        `${idb ? "TWIN_CHAOS_IDB=1 " : ""}TWIN_CHAOS_SEED=${seed} ` +
+        `deno test -A tests/sync/twin-tab-chaos.test.ts`,
     );
   };
   if (hasEnv) {
@@ -484,4 +502,8 @@ Deno.test("sync twin-tab chaos: tabs sharing a queue converge on the server's st
   assert(stats.refused > 0, "no episode had a refusal the server decided");
   assert(stats.reloads + stats.closes > 0, "no tab ever closed or reloaded");
   assert(stats.dies > 0, "no tab ever closed right after queueing");
-});
+}
+
+// aio-ok: sweep() asserts every episode's problems are none, and its coverage
+Deno.test("sync twin-tab chaos: the same, on the IndexedDB queue the browser uses", () =>
+  sweep(true));

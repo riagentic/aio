@@ -39,6 +39,7 @@ import {
 import { testDisplayEnv } from "../src/testing/test-display.ts";
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
 import { accountEnv } from "./e2e-app-harness.ts";
+import { ELECTRON_BIN as CACHE_ELECTRON } from "./electron-test-runtime.ts";
 
 const png = Uint8Array.from(
   atob(
@@ -217,7 +218,7 @@ Deno.test("follow: every Windows helper is per-monitor DPI aware before its firs
 // ── Real Electron on the nested display (ELECTRON_E2E=1) ─────────────────
 
 const ELECTRON_BIN = Deno.env.get("AIO_TEST_ELECTRON") ??
-  "node_modules/.bin/electron";
+  CACHE_ELECTRON;
 const e2eSkip = () => {
   try {
     Deno.statSync(ELECTRON_BIN);

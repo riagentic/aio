@@ -346,7 +346,7 @@ export function createFileWatcher(deps: WatcherDeps): FileWatcher {
       log.warn(
         "watch",
         `${what} changed (${
-          path.split("/").pop()
+          basename(path)
         }) — it runs in the server process and does NOT hot-reload. ` +
           `Restart to apply: stop and re-run \`deno task dev\`. ` +
           `(Client JSX hot-reloads, so you may be seeing new UI on old cell logic.)`,
@@ -541,13 +541,13 @@ export function createFileWatcher(deps: WatcherDeps): FileWatcher {
       log.warn(
         "watch",
         `${
-          path.split("/").pop()
+          basename(path)
         } changed — a \`*.server.ts\` module runs in THIS process and is ` +
           `cached by the module registry, so the \`await import()\` that ` +
           `reaches it keeps handing back the old copy. The browser reloaded; ` +
           `this file did not. Restart to apply: stop and re-run ` +
           `\`deno task dev\` (or \`am restart\`). ` +
-          `\`am where ${path.split("/").pop()}\` says which side any file ` +
+          `\`am where ${basename(path)}\` says which side any file ` +
           `runs on.`,
       );
     }

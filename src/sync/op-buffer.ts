@@ -60,6 +60,20 @@ export interface OpBufferStorage {
     data: { state: unknown; hlc: HLC; serverTs?: number },
   ): Promise<void>;
   clear(cell: string): Promise<void>;
+  /** Ops of this storage's own that it DROPPED by itself since the last call
+   *  (which clears the list): queued ops gone from a queue shared with other
+   *  tabs that it could no longer prove were lost rather than taken out on
+   *  purpose (browser-storage.ts, `repair`). The buffer reports each through
+   *  `onDrop` as `"expired"`. Optional: additive on the interface. */
+  takeExpired?(): SyncOp[];
+  /** Call `fn` with the ops this storage IMPORTED into its queue from
+   *  another tab's (idb-storage.ts, `adopt`), once they are committed — ops
+   *  no session of this tab issued, so nothing here would send them until a
+   *  reconnect. Optional: additive. */
+  onImport?(fn: (cell: string, ops: SyncOp[]) => void): void;
+  /** Let go of what outlives a call (a `storage` listener, a database
+   *  connection) — the engine's `dispose`. Optional: additive. */
+  dispose?(): void;
 }
 
 /**
@@ -86,6 +100,8 @@ export function createMemoryStorage(): OpBufferStorage {
 
     saveOp(op: SyncOp): Promise<void> {
       const cellOps = ops.get(op.cell) ?? [];
+      // Saved twice (twin tabs re-making one op): once is the queue.
+      if (cellOps.some((o) => o.id === op.id)) return Promise.resolve();
       cellOps.push(op);
       ops.set(op.cell, cellOps);
       return Promise.resolve();
@@ -211,6 +227,10 @@ export interface OpBuffer {
     cell: string,
     data: { lastHlc: HLC | null; lastServerTs?: number },
   ): Promise<void>;
+  /** The storage's `onImport` (optional: additive). */
+  onImport?(fn: (cell: string, ops: SyncOp[]) => void): void;
+  /** The storage's `dispose` (optional: additive). */
+  dispose?(): void;
 }
 
 /**
@@ -234,10 +254,16 @@ export interface OpBufferDropCallback {
      *  The op is dropped so it is never re-sent; `sync.onRejected` fires
      *  too, with the server's full sentence.
      *
-     *  There is no fourth reason. `"buffer-full"` was listed here and never
+     *  `expired`: the op was gone from the offline queue this tab shares with
+     *  its twins, and this tab's record there had been pruned (it was away
+     *  longer than the queue keeps one, or the queue was crowded), so it
+     *  could not prove the op was lost rather than taken out on purpose by
+     *  another tab. It is dropped, never sent — see `takeExpired`.
+     *
+     *  There is no other reason. `"buffer-full"` was listed here and never
      *  emitted — a handler could switch on it forever and be dead code, and a
      *  reader would reasonably conclude aio distinguishes a case it does not. */
-    reason: "prune-failed" | "stale-evicted" | "stale-beyond-retention",
+    reason: OpDropReason,
   ): void;
 }
 
@@ -247,7 +273,8 @@ export interface OpBufferDropCallback {
 export type OpDropReason =
   | "prune-failed"
   | "stale-evicted"
-  | "stale-beyond-retention";
+  | "stale-beyond-retention"
+  | "expired";
 
 /** What a drop reason actually PROVES, in one sentence plus what to do — the
  *  one wording the console line and the `sync-op-dropped` diagnostic share.
@@ -303,6 +330,16 @@ export function dropReport(
           "(24h, or the cell's offline.retention when longer). Make the " +
           "change again, or raise the retention on both sides.",
       };
+    case "expired":
+      return {
+        what:
+          "it left the shared offline queue while this tab was away over 7 " +
+          "days (or the queue was crowded) — maybe on purpose, so it is not " +
+          "re-sent. The server may or may not hold it.",
+        hint:
+          "Read the cell's state; make the change again if it is missing. " +
+          "Only the localStorage queue (no IndexedDB) drops changes this way.",
+      };
   }
 }
 
@@ -345,10 +382,16 @@ export function createOpBuffer(
   // behaviour for that one op (one spurious re-sync), never on damage.
   const EVICTED_CAP = SYNC_DEFAULTS.pendingCap;
   let _evicted: { cell: string; id: string }[] = [];
+  /** Every storage read can drop ops of its own (`takeExpired`): report them
+   *  right after, through the one channel every other drop takes. */
+  const reportExpired = (): void => {
+    for (const op of storage.takeExpired?.() ?? []) onDrop?.(op, "expired");
+  };
 
   return {
     async add(op: SyncOp): Promise<boolean> {
       const count = await storage.countUnconfirmed(op.cell);
+      reportExpired();
       if (count >= cap) {
         // Try pruning confirmed ops to make room
         await storage.pruneConfirmed(op.cell);
@@ -428,15 +471,18 @@ export function createOpBuffer(
       // queue is not persisted at all — the next offline edits die with the
       // tab, silently. Pruning here bounds the document by the pending cap.
       await storage.pruneConfirmed(cell);
+      reportExpired();
     },
 
     async getUnconfirmed(cell: string) {
       const ops = await storage.loadOps(cell);
+      reportExpired();
       return ops.filter((o) => !o.confirmed);
     },
 
-    pruneConfirmed: (cell) => storage.pruneConfirmed(cell),
-    pruneStale: (cell, opId) => storage.pruneStale(cell, opId),
+    pruneConfirmed: (cell) => storage.pruneConfirmed(cell).then(reportExpired),
+    pruneStale: (cell, opId) =>
+      storage.pruneStale(cell, opId).then(reportExpired),
 
     takeEvicted(): { cell: string; id: string }[] {
       if (_evicted.length === 0) return [];
@@ -459,5 +505,7 @@ export function createOpBuffer(
     loadSnapshot: (cell) => storage.loadSnapshot(cell),
     clear: (cell) => storage.clear(cell),
     saveMeta: (cell, data) => storage.saveMeta(cell, data),
+    onImport: (fn) => storage.onImport?.(fn),
+    dispose: () => storage.dispose?.(),
   };
 }

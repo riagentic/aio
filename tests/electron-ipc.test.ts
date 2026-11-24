@@ -18,8 +18,8 @@ import { electronMainScriptUDS } from "../src/electron/electron.ts";
 import { createUDSListener } from "../src/server/aio.ts";
 import { freePort } from "../src/testing/server-test.ts";
 import { testDisplayEnv } from "../src/testing/test-display.ts";
+import { ELECTRON_BIN, ELECTRON_MISSING } from "./electron-test-runtime.ts";
 
-const ELECTRON_BIN = "node_modules/.bin/electron";
 const DEV_PORT = freePort();
 const CDP_PORT = freePort();
 
@@ -46,7 +46,7 @@ function shouldSkip(): string | null {
   try {
     Deno.statSync(ELECTRON_BIN);
   } catch {
-    return "Electron not installed — run: deno task install:electron";
+    return ELECTRON_MISSING;
   }
   if (!Deno.env.get("DISPLAY") && !Deno.env.get("WAYLAND_DISPLAY")) {
     return "no display (set DISPLAY or WAYLAND_DISPLAY)";

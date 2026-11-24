@@ -19,7 +19,7 @@
 // (2 s poll + 3 s backstop).
 //
 // Same gate as tests/electron-second-launch-show-e2e.test.ts: opt in with
-// ELECTRON_E2E=1, needs node_modules/.bin/electron and a display (the nested
+// ELECTRON_E2E=1, needs the tool-cache Electron (tests/electron-test-runtime.ts) and a display (the nested
 // one — no window lands on your desktop).
 import { accountEnv } from "./e2e-app-harness.ts";
 import { assert, assertEquals } from "@std/assert";
@@ -31,15 +31,14 @@ import { descendantPids } from "../src/server/single-instance-lock.ts";
 import { freePort } from "../src/testing/server-test.ts";
 import { testDisplayEnv } from "../src/testing/test-display.ts";
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
-
-const ELECTRON_BIN = "node_modules/.bin/electron";
+import { ELECTRON_BIN, ELECTRON_MISSING } from "./electron-test-runtime.ts";
 
 function shouldSkip(): string | null {
   if (Deno.build.os !== "linux") return "linux (nested X display)";
   try {
     Deno.statSync(ELECTRON_BIN);
   } catch {
-    return "Electron not installed — run: deno task install:electron";
+    return ELECTRON_MISSING;
   }
   if (!Deno.env.get("DISPLAY") && !Deno.env.get("WAYLAND_DISPLAY")) {
     return "no display (set DISPLAY or WAYLAND_DISPLAY)";

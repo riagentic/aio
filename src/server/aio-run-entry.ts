@@ -15,7 +15,7 @@ import {
   log,
   setLogger,
 } from "../diagnostics/logger-api.ts";
-import { teachableError } from "../diagnostics/error.ts";
+import { teachableError, teachMessage } from "../diagnostics/error.ts";
 import { isDevBoot } from "./aio-boot.ts";
 import { hostedCellName, startCellWorkerHost } from "./cell-worker-host.ts";
 import { validateSchedules } from "../state/schedule.ts";
@@ -24,6 +24,7 @@ import {
   appHome,
   dbPathOutsideHomeError,
   homeRequested,
+  instanceNameWarning,
   planAppDirs,
   recordAppDirs,
   registerAppDirs,
@@ -71,6 +72,7 @@ import { releaseProcessListenersIfIdle } from "./shutdown.ts";
 import type { AioApp, CellsConfig } from "./aio-types.ts";
 import {
   refuseWrongShapes,
+  tuningBlockProblems,
   VALID_FEATURES_CONFIG_KEYS,
   VALID_UI_KEYS,
   validateCallableConfig,
@@ -224,6 +226,9 @@ async function _runAsApp(a?: any, b?: any): Promise<AioApp<any, any>> {
   // for its child. Not for an embedded app: the argv is its host's.
   if (!(typeof a === "object" && a?.libraryMode)) {
     const req = instanceRequest();
+    const nameWarning = req && instanceNameWarning(req.name);
+    // aio-ok: pre-logger, as below — a name Windows folds is said once a boot.
+    if (nameWarning) console.error(`warning: ${nameWarning}`);
     const explicit = req ? Deno.env.get("AIO_APPS_DIR") : undefined;
     if (req && !explicit) Deno.env.set("AIO_APPS_DIR", req.appsDir);
     else if (req && resolve(explicit!) !== resolve(req.appsDir)) {
@@ -406,6 +411,15 @@ async function _runAsApp(a?: any, b?: any): Promise<AioApp<any, any>> {
     }
   } else if (fc.memory) {
     validateMemoryConfig(fc.memory as Record<string, unknown>);
+  }
+  // The tuning blocks (`circuitBreaker`, `dispatchStorm`, `budgets`,
+  // `perfBudget`, `renderBudget`): a misspelled key or an unusable number
+  // there turned the guard off in silence. Said, not refused — each booted
+  // through 1.0.24. Once per boot: this is the one place `fc` is checked.
+  for (
+    const p of tuningBlockProblems(fc as unknown as Record<string, unknown>)
+  ) {
+    log.warn(teachMessage(p.what, p.fix));
   }
   // …and the OTHER file people put aio config in. `aio.run()` refuses an
   // unknown key loudly; deno.json accepted `ui: { width, height }` at the top

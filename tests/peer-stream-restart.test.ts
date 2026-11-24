@@ -111,8 +111,12 @@ Deno.test("peer(appId): a callee that restarts on a NEW port is followed — cal
     assert(b.port !== a.port, "the next boot took another port");
     lock.update({ port: b.port });
     const end = Date.now() + 10_000;
-    while (!p.connected && Date.now() < end) await sleep(20);
-    assert(p.connected, "the peer followed the restarted app to its new port");
+    // Down THEN up: `connected` alone is still true while the old socket's
+    // close is in flight, and a call then rides the dying socket.
+    const followed = () => ups.includes(false) && ups.at(-1) === true;
+    while (!followed() && Date.now() < end) await sleep(20);
+    assert(followed(), `the peer followed the restarted app (saw ${ups})`);
+    assert(p.connected);
     assertEquals(await p.call(name, "bump"), 1, "answered by the new boot");
     assertEquals(ups, [false, true]);
     // The proof is signed for the port the callee holds NOW.

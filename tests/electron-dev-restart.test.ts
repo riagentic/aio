@@ -17,7 +17,7 @@
 // Electron on the nested display (opt-in, like the other Electron e2e tests).
 import { accountEnv } from "./e2e-app-harness.ts";
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
-import { dirname, fromFileUrl, join } from "@std/path";
+import { fromFileUrl, join } from "@std/path";
 import { electronClosedPlan } from "../src/server/aio-lifecycle.ts";
 import { freePort } from "../src/testing/server-test.ts";
 import { testDisplayEnv } from "../src/testing/test-display.ts";
@@ -26,6 +26,7 @@ import { stopChild } from "./stop-child.ts";
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
 import { spec } from "./module-spec-helper.ts";
 import { fixtureNodeModules } from "./symlink-helper.ts";
+import { ELECTRON_BIN, ELECTRON_MISSING } from "./electron-test-runtime.ts";
 
 const REPO = fromFileUrl(new URL("../", import.meta.url));
 
@@ -122,14 +123,7 @@ function electronBinary(): string | null {
   const own = Deno.env.get("ELECTRON_PATH");
   const candidates = [
     ...(own ? [own] : []),
-    (() => {
-      try {
-        const cli = Deno.realPathSync(join(REPO, "node_modules/.bin/electron"));
-        return join(dirname(cli), "dist", "electron");
-      } catch {
-        return "";
-      }
-    })(),
+    ELECTRON_BIN,
   ];
   for (const c of candidates) {
     try {
@@ -142,7 +136,7 @@ function electronBinary(): string | null {
 function e2eSkip(): string | null {
   if (Deno.build.os !== "linux") return "linux-only (nested X display)";
   if (!electronBinary()) {
-    return "Electron not installed — run: deno task install:electron";
+    return ELECTRON_MISSING;
   }
   if (!Deno.env.get("ELECTRON_E2E")) {
     return "E2E disabled — set ELECTRON_E2E=1 to run";

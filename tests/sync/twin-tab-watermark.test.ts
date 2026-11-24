@@ -17,22 +17,32 @@ import type { OpBufferStorage } from "../../src/sync/op-buffer.ts";
 import type { SyncOp } from "../../src/sync/types.ts";
 
 /** One origin's localStorage as N tabs see it: each tab reads its own cache,
- *  which holds its own writes at once and the others' only on `deliver`. */
+ *  which holds its own writes at once and the others' only on `deliver` —
+ *  with, in order, the `storage` events of the writes it missed (other
+ *  tabs' only, as a browser fires them). */
 function tabViews(n: number) {
+  type Ev = { key: string; oldValue: string | null; newValue: string | null };
   const store = new Map<string, string>();
   const cache = Array.from({ length: n }, () => new Map<string, string>());
   const refuse = Array.from({ length: n }, () => false);
+  const log: (Ev & { by: number })[] = [];
+  const cursor = Array.from({ length: n }, () => 0);
+  const heard = Array.from({ length: n }, () => [] as ((e: Ev) => void)[]);
   let tab = 0;
+  const put = (k: string, v: string | null) =>
+    log.push({ key: k, oldValue: store.get(k) ?? null, newValue: v, by: tab });
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
     value: {
       getItem: (k: string) => cache[tab]!.get(k) ?? null,
       setItem: (k: string, v: string) => {
         if (refuse[tab]) throw new DOMException("full", "QuotaExceededError");
+        put(k, v);
         cache[tab]!.set(k, v);
         store.set(k, v);
       },
       removeItem: (k: string) => {
+        put(k, null);
         cache[tab]!.delete(k);
         store.delete(k);
       },
@@ -54,10 +64,29 @@ function tabViews(n: number) {
     store,
     refuse,
     as,
-    deliver: (t: number) => void (cache[t] = new Map(store)),
+    deliver: (t: number) => {
+      cache[t] = new Map(store);
+      // A listener's own write lands in the log too: read to its end.
+      as(t, () => {
+        for (; cursor[t]! < log.length; cursor[t]!++) {
+          const { by, ...e } = log[cursor[t]!]!;
+          if (by !== t) { for (const f of heard[t]!) f(e); }
+        }
+      });
+    },
     /** A storage whose every call runs as tab `t`. */
     open: (t: number): OpBufferStorage => {
-      const s = as(t, () => createLocalStorageOpStorage("q"));
+      cursor[t] = log.length;
+      const g = globalThis as { addEventListener: unknown };
+      const real = g.addEventListener;
+      g.addEventListener = (type: string, f: (e: Ev) => void) =>
+        type === "storage" && heard[t]!.push(f);
+      let s: OpBufferStorage;
+      try {
+        s = as(t, () => createLocalStorageOpStorage("q"));
+      } finally {
+        g.addEventListener = real;
+      }
       return Object.fromEntries(
         Object.entries(s).map(([k, f]) => [
           k,

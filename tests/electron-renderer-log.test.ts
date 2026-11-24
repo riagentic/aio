@@ -45,6 +45,7 @@ import {
   tmplRendererDiagnostics,
   udsPreloadScript,
 } from "../src/electron/electron-shared.ts";
+import { ELECTRON_BIN, hasElectron } from "./electron-test-runtime.ts";
 
 Deno.test("classifier: a tagged renderer error is forwarded at error, text intact", () => {
   const line = formatRendererLine(
@@ -326,14 +327,7 @@ Deno.test("forwardStderr: tagged lines reach the log sink under their category",
 // with EPIPE; unguarded, that 'error' is an uncaughtException whose handler
 // logs through console.error — another EPIPE — a loop measured at ~67k
 // exceptions (and app.quit() calls) in 1.5 s. Run in Electron's own Node.
-const ELECTRON_REAL = (() => {
-  try {
-    const rel = Deno.readTextFileSync("node_modules/electron/path.txt").trim();
-    return "node_modules/electron/dist/" + rel;
-  } catch {
-    return "";
-  }
-})();
+const ELECTRON_REAL = hasElectron ? ELECTRON_BIN : "";
 Deno.test({
   name:
     "shells: a dead stderr pipe never loops EPIPE → uncaughtException → console.error",

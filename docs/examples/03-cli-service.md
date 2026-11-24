@@ -22,16 +22,16 @@ Create a new directory and `deno.json`:
   "title": "Task Queue",
   "nodeModulesDir": "auto",
   "imports": {
-    "aio": "jsr:@riagentic/aio@1.0.0-beta"
+    "aio": "jsr:@riagentic/aio@1.0.28"
   },
   "client": "server",
   "build": { "targets": ["server"], "out": "dist" },
   "tasks": {
     "dev": "deno run -A src/app.ts --client=server-only",
-    "am": "deno run -A jsr:@riagentic/aio@1.0.0-beta/am",
+    "am": "deno run -A jsr:@riagentic/aio@1.0.28/am",
     "test": "deno test -A tests/",
-    "build": "deno run -A jsr:@riagentic/aio@1.0.0-beta/build-all --build-spec=jsr:@riagentic/aio@1.0.0-beta/build",
-    "compile": "deno run -A jsr:@riagentic/aio@1.0.0-beta/build-all --build-spec=jsr:@riagentic/aio@1.0.0-beta/build --targets=server"
+    "build": "deno run -A jsr:@riagentic/aio@1.0.28/build-all --build-spec=jsr:@riagentic/aio@1.0.28/build",
+    "compile": "deno run -A jsr:@riagentic/aio@1.0.28/build-all --build-spec=jsr:@riagentic/aio@1.0.28/build --targets=server"
   }
 }
 ```

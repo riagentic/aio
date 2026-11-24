@@ -4,6 +4,7 @@
 // secret's first, valid code as a "replay" of the old secret's — once, with
 // `invalid_code`, to a user who typed exactly what their app showed.
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
+import { awaitStableTotpWindow } from "./totp-window-helper.ts";
 import { assert, assertEquals } from "@std/assert";
 import { type AuthFlows, handleAuthFlow } from "../src/server/auth-flows.ts";
 import { openSessionStore } from "../src/server/sessions.ts";
@@ -46,6 +47,7 @@ Deno.test("totp: re-enrolling a new secret inside the last code's step is not re
     bearer = su.body.token;
     // One step ahead of now: inside the ±1 window for the next 30–60 s, so
     // both codes below land on the SAME step however the clock ticks.
+    await awaitStableTotpWindow(5_000);
     const step = Math.floor(Date.now() / 30_000) + 1;
 
     const a = await post("totp/setup", {});

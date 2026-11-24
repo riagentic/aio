@@ -2666,6 +2666,17 @@ async function _runPhases<S, A, E>(
       flag: cli.channel,
       local: {
         schema: PERSIST_SCHEMA_VERSION,
+        // "A store exists", not "this run opened one": under `--no-persist`
+        // the state.db on disk is still the data a downgrade would strand
+        // and a schema bump must back up. `:memory:` is no file.
+        store: asyncDb !== null || (
+          !String(dbPath ?? "").startsWith(":memory:") &&
+          !String(dbPath ?? "").startsWith("file::memory:") &&
+          await Deno.stat(dbPath ? resolve(dbPath) : _dirs.stateDb).then(
+            (st) => st.isFile,
+            () => false,
+          )
+        ),
         // What this install's data IS by the time anyone can press "install":
         // the version on disk where there was one at boot, and the version
         // THIS run writes for every cell that had none. `stored` alone is the

@@ -46,8 +46,8 @@ Release surfaces (must be updated, not just the code — checked, not assumed):
 - the version string is identical in `deno.json`, `src/server/aio-cli.ts`
   (`VERSION`), and the README badge — none left on the previous version
 - the version is spelled per `docs/basics/semver-policy.md` "Version names":
-  `MAJOR.MINOR.PATCH-beta` with no digit after the word (`1.0.1-beta`, never
-  `1.0.0-beta2`), and a stable is the same triple with the suffix dropped
+  a plain `1.0.N` since the final release `1.0.28` (the betas were
+  `MAJOR.MINOR.PATCH-beta`, no digit after the word)
 - `CHANGELOG.md` has a dated entry for this exact version
 - the agent benchmark (`.katana/onboard.md`) ran on the release commit and its
   numbers are in the release notes

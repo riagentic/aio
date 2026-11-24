@@ -36,7 +36,7 @@
 // Usage: deno run --allow-read --allow-env scripts/check-home-clean.ts
 //          [--save=<file> (needs --allow-write) | --against=<file>]
 //          [--list — every stray install/profile path, on stdout]
-import { dirname, join } from "@std/path";
+import { basename, dirname, fromFileUrl, join } from "@std/path";
 import { sharedElectronRoot } from "../src/electron/shared-runtime.ts";
 
 type Env = Record<string, string | undefined>;
@@ -207,6 +207,14 @@ const TEST_SHAPES: RegExp[] = [
   /^\.e2e-probe$/,
 ];
 
+/** A {@link testIdHomes} home that is a stray beyond doubt: a test's literal
+ *  appId that SAYS test (`test-app-modes`, left by a bare `deno test`). By
+ *  name alone `^\.test-` would also claim a user's `~/.test-results`; this
+ *  needs the id in a test AND the aio home files. */
+export function isTestNamedIdHome(path: string): boolean {
+  return /^\.test-/.test(basename(path));
+}
+
 export function isTestStray(name: string): boolean {
   return TEST_SHAPES.some((re) => re.test(name));
 }
@@ -320,10 +328,46 @@ export function homeStrays(env: Env): string[] {
   } catch (e) {
     if (!(e instanceof Deno.errors.NotFound)) throw e;
   }
+  const shaped = straysIn(names).map((n) => join(home!, n));
   return [
-    ...straysIn(names).map((n) => join(home!, n)),
+    ...shaped,
+    ...testIdHomes(env).filter((p) => !shaped.includes(p)),
     ...installStrays(env),
   ];
+}
+
+/** Every literal `appId: "<id>"` in this repo's tests (`tests/**\/*.ts(x)`) —
+ *  ids a test app boots under, whatever their shape. A template id
+ *  (`${…}`) is no literal and is skipped. Sorted, unique. */
+export function testAppIds(
+  dir = fromFileUrl(new URL("../tests/", import.meta.url)),
+): string[] {
+  const ids = new Set<string>();
+  for (const e of Deno.readDirSync(dir)) {
+    const p = join(dir, e.name);
+    if (e.isDirectory) testAppIds(p).forEach((id) => ids.add(id));
+    else if (/\.tsx?$/.test(e.name)) {
+      for (
+        const m of Deno.readTextFileSync(p).matchAll(/appId: "([\w.-]+)"/g)
+      ) {
+        ids.add(m[1]!);
+      }
+    }
+  }
+  return [...ids].sort();
+}
+
+/** `~/.<id>` for each {@link testAppIds} id that {@link isAioHome} — a test
+ *  app's home left by a run without `AIO_APPS_DIR` (a bare `deno test`) —
+ *  by id, not shape. The standalone gate only WARNS on these: a real app
+ *  may share a test id (`notes`, `todo`); the runner fails on one a run adds.
+ *  Never `~/.aio` (the framework's own dir — its dev CA lives there) nor an
+ *  example's (`ex-*`, the examples' titles): a developer runs those for real. */
+export function testIdHomes(env: Env): string[] {
+  const home = env.HOME ?? env.USERPROFILE;
+  if (!home) return [];
+  return testAppIds().filter((id) => !/^(?:aio|ex-.+)$/.test(id))
+    .map((id) => join(home, `.${id}`)).filter(isAioHome);
 }
 
 /** Is `dir` an aio app home — whatever its name? The files only aio's boot
@@ -460,13 +504,31 @@ if (import.meta.main) {
     );
     Deno.exit(1);
   }
-  const strays = straysIn(names);
+  const strays = [
+    ...straysIn(names).map((n) => join(home, n)),
+    ...testIdHomes(Deno.env.toObject()).filter(isTestNamedIdHome),
+  ];
+  // A test's literal appId is also a name a person picks (`notes`, `todo`,
+  // `demo` — the docs' `am create` examples): here it is no proof, and the
+  // folder holds that app's key and state. The suite runner's before/after
+  // diff (`homeStrays`) still fails on one a run ADDS.
+  const idHomes = testIdHomes(Deno.env.toObject())
+    .filter((p) => !strays.includes(p));
+  if (idHomes.length > 0) {
+    console.warn(
+      `⚠ ${idHomes.length} aio app home(s) in ${home} named after a test's ` +
+        `literal appId:\n\n  ${idHomes.join("\n  ")}\n\n` +
+        `  Each may be a real app of yours that shares a test's appId — check\n` +
+        `  its launch.json/.aio-instance.json cwd before deleting anything.\n` +
+        `  A test that left one ran without AIO_APPS_DIR (a bare \`deno test\`).`,
+    );
+  }
   if (strays.length > 0) {
     console.error(
       `✗ ${strays.length} test artefact(s) in ${home} — a test wrote an app ` +
-        `home outside its sandbox:\n`,
+        `home outside its sandbox (by name shape):\n`,
     );
-    for (const s of strays.slice(0, 12)) console.error(`  ${join(home, s)}`);
+    for (const s of strays.slice(0, 12)) console.error(`  ${s}`);
     if (strays.length > 12) {
       console.error(`  … and ${strays.length - 12} more`);
     }
@@ -476,7 +538,7 @@ if (import.meta.main) {
         `  tests/e2e-app-harness.ts is where every spawned test app gets it.\n` +
         `\n  These are yours to remove, not this gate's:\n` +
         `      ls -d ~/.app-* ~/.e2e-* ~/.ver-probe-* ~/.*-e2e 2>/dev/null\n` +
-        `      # review the list, then delete it`,
+        `      # plus the paths listed above — review, then delete`,
     );
     Deno.exit(1);
   }

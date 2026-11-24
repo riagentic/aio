@@ -38,31 +38,50 @@ export function stripAnsi(s: string): string {
   return s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
 }
 
-/** True for code points a terminal renders two cells wide (CJK, Hangul, most
- *  emoji). Padding that counts them as one splits every column after them. */
+/** True for code points a terminal renders two cells wide: East-Asian-Width=W
+ *  CJK, Hangul, fullwidth. Emoji are judged per grapheme, in {@link width}. */
 function isWide(cp: number): boolean {
-  return (cp >= 0x1100 && cp <= 0x115f) || // Hangul Jamo
+  return (cp >= 0x1100 && cp <= 0x115f) || // Hangul Jamo (leading consonants)
     (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) || // CJK radicals … Yi
     (cp >= 0xac00 && cp <= 0xd7a3) || // Hangul syllables
     (cp >= 0xf900 && cp <= 0xfaff) || // CJK compatibility ideographs
     (cp >= 0xfe30 && cp <= 0xfe6f) || // CJK compatibility forms
     (cp >= 0xff00 && cp <= 0xff60) || // fullwidth forms
     (cp >= 0xffe0 && cp <= 0xffe6) ||
-    (cp >= 0x1f300 && cp <= 0x1f64f) || // emoji
-    (cp >= 0x1f900 && cp <= 0x1f9ff);
+    (cp >= 0x20000 && cp <= 0x3fffd); // CJK extension planes
 }
 
-/** The number of terminal cells `s` occupies: ANSI stripped, combining marks
- *  free, wide code points counted twice. */
+/** A code point that draws nothing: a control, a non-spacing mark, a format
+ *  char, a Hangul medial/final jamo (it joins the leading one's two cells). */
+const ZERO_CELLS = /^[\p{Cc}\p{Cf}\p{Mn}\p{Me}\u1160-\u11ff\ud7b0-\ud7ff]/u;
+
+/** A grapheme drawn as one two-cell emoji: VS16 (❤️), a keycap (1️⃣), a skin
+ *  tone (👍🏽), a ZWJ sequence (👨‍👩‍👧), a flag (🇩🇪), or a pictograph that is
+ *  emoji by default (✅ 🚀 — East-Asian-Width=W). Counting code points instead
+ *  measured 👨‍👩‍👧 as six cells and slid every column after it. */
+const EMOJI =
+  /️|⃣|[\u{1F3FB}-\u{1F3FF}]|‍\p{Extended_Pictographic}|^[\u{1F1E6}-\u{1F1FF}]{2}$|^(?=\p{Extended_Pictographic})\p{Emoji_Presentation}/u;
+
+let graphemes: Intl.Segmenter | undefined;
+
+/** The number of terminal cells `s` occupies: ANSI stripped, an emoji
+ *  grapheme cluster two; anything else per code point, as glibc `wcswidth`
+ *  counts it — wide ones two, zero-width ones free, the rest one. A spacing
+ *  mark (Mc: `का`, `กำ`) takes its own cell, so one cell per grapheme was
+ *  short in Indic, Thai and Myanmar text. */
 export function width(s: string): number {
+  const t = stripAnsi(s);
+  if (/^[\x20-\x7e]*$/.test(t)) return t.length; // printable ASCII: 1 each
+  graphemes ??= new Intl.Segmenter();
   let n = 0;
-  for (const ch of stripAnsi(s)) {
-    const cp = ch.codePointAt(0)!;
-    if (cp < 0x20 || cp === 0x7f) continue; // C0 controls: \r, \b — zero cells
-    if (cp === 0x200d) continue; // ZWJ — an emoji sequence is still one glyph
-    if (cp >= 0x300 && cp <= 0x36f) continue; // combining marks
-    if (cp >= 0xfe00 && cp <= 0xfe0f) continue; // variation selectors
-    n += isWide(cp) ? 2 : 1;
+  for (const { segment: g } of graphemes.segment(t)) {
+    if (EMOJI.test(g) && !ZERO_CELLS.test(g)) {
+      n += 2;
+      continue;
+    }
+    for (const c of g) {
+      n += ZERO_CELLS.test(c) ? 0 : isWide(c.codePointAt(0)!) ? 2 : 1;
+    }
   }
   return n;
 }
@@ -507,8 +526,12 @@ export function table<R extends Record<string, unknown>>(
       align: c.align ?? "left",
     }
   );
+  // One row is one line: a "\n" in a cell printed raw split the row and
+  // shifted every column after it, and a "\t" measured 0 cells but rendered up
+  // to 8. Shown as "⏎" / a space, then measured.
   const cell = (v: unknown): string =>
-    v === null || v === undefined ? "" : typeof v === "string" ? v : String(v);
+    (v === null || v === undefined ? "" : typeof v === "string" ? v : String(v))
+      .replace(/\r?\n|\r/g, "⏎").replace(/\t/g, " ");
   const body = rows.map((r) => cols.map((c) => cell(r[c.key])));
   const widths = cols.map((c, i) =>
     Math.max(width(c.header), ...body.map((r) => width(r[i]!)))

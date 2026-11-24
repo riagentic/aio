@@ -9,14 +9,16 @@
 //
 // Every control runs against a TEMP home. Never the real one.
 import { assert, assertEquals } from "@std/assert";
-import { join } from "@std/path";
+import { fromFileUrl, join } from "@std/path";
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
 import {
   aioHomes,
+  homeStrays,
   installStrays,
   isAioHome,
   isInstallStray,
   isStubProfile,
+  testAppIds,
 } from "../scripts/check-home-clean.ts";
 
 Deno.test("check:home-clean: a versioned test install and an Electron test profile are test shapes; near-misses are not", () => {
@@ -146,6 +148,120 @@ Deno.test("check:home-clean: an aio app home is found by its CONTENT, whatever i
     ]);
     assert(!isAioHome(join(home, ".missing")));
     assertEquals(aioHomes({}), []);
+  } finally {
+    await dropTempDir(home);
+  }
+});
+
+// MEASURED (todo.md §4): `~/.test-app-modes` — tests/app-modes.test.ts's
+// literal appId, left by a bare `deno test` — sat in the real home with the
+// gate green: no shape claims the name, and the runner's content diff saw it
+// only as "already there" on every later run.
+Deno.test("check:home-clean: an aio home named after a test's literal appId is a stray", async () => {
+  const home = await tempDir("aio-fakehome-");
+  try {
+    const ids = testAppIds();
+    assert(ids.includes("test-app-modes"), "ids not collected");
+    assert(!ids.some((id) => id.includes("${")), "a template id was taken");
+    await Deno.mkdir(join(home, ".test-app-modes", "data"), {
+      recursive: true,
+    });
+    await Deno.writeTextFile(
+      join(home, ".test-app-modes", "data", "meta.json"),
+      "{}",
+    );
+    // A test id's name that holds no aio home: not flagged.
+    await Deno.mkdir(join(home, ".wallet-migrate-test"));
+    // Real homes a test id can share: the framework's own `~/.aio` (dev CA)
+    // and an example's (`ex-*`) — never flagged.
+    assert(ids.includes("aio") && ids.includes("ex-counter"), "fixture ids");
+    for (const own of [".aio", ".ex-counter"]) {
+      await Deno.mkdir(join(home, own, "logs"), { recursive: true });
+      await Deno.writeTextFile(join(home, own, "logs", "app.log"), "");
+    }
+    assertEquals(homeStrays({ HOME: home }), [
+      join(home, ".test-app-modes"),
+    ]);
+  } finally {
+    await dropTempDir(home);
+  }
+});
+
+/** The standalone gate, run with `home` as its only home. */
+async function gate(home: string): Promise<{ code: number; out: string }> {
+  const env: Record<string, string> = { HOME: home };
+  for (const k of ["PATH", "DENO_DIR", "XDG_CACHE_HOME"]) {
+    const v = Deno.env.get(k);
+    if (v) env[k] = v;
+  }
+  if (!env.DENO_DIR && !env.XDG_CACHE_HOME) {
+    const real = Deno.env.get("HOME");
+    if (real) env.DENO_DIR = join(real, ".cache", "deno");
+  }
+  const r = await new Deno.Command(Deno.execPath(), {
+    args: [
+      "run",
+      "--allow-read",
+      "--allow-env",
+      "--allow-write",
+      fromFileUrl(new URL("../scripts/check-home-clean.ts", import.meta.url)),
+    ],
+    env,
+    clearEnv: true,
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  const dec = new TextDecoder();
+  return { code: r.code, out: dec.decode(r.stdout) + dec.decode(r.stderr) };
+}
+
+async function aioHome(home: string, name: string): Promise<void> {
+  await Deno.mkdir(join(home, name, "data"), { recursive: true });
+  await Deno.writeTextFile(join(home, name, "data", "meta.json"), "{}");
+}
+
+// `notes`, `todo`, `demo`, `my-app` are test appIds AND the names the docs
+// give `am create` — a developer's real app home under one is no proof of a
+// leak, and the folder holds its app.key and state. The standalone gate warns
+// (green); the runner's before/after diff still fails on a home a run ADDS.
+Deno.test("check:home-clean (standalone): an aio home named like a test appId is a warning, not a failure", async () => {
+  const home = await tempDir("aio-fakehome-");
+  try {
+    assert(testAppIds().includes("notes"), "fixture id");
+    await aioHome(home, ".notes");
+    const r = await gate(home);
+    assertEquals(r.code, 0, r.out);
+    assert(r.out.includes(join(home, ".notes")), r.out);
+    assert(r.out.includes("may be a real app of yours"), r.out);
+    assert(!r.out.includes("review, then delete"), r.out);
+  } finally {
+    await dropTempDir(home);
+  }
+});
+
+Deno.test("check:home-clean (standalone): a test-shaped home still fails — `.test-app-modes` by its name", async () => {
+  for (const name of [".test-app-modes", ".app-1a2b3c4d"]) {
+    const home = await tempDir("aio-fakehome-");
+    try {
+      await aioHome(home, name);
+      const r = await gate(home);
+      assertEquals(r.code, 1, r.out);
+      assert(r.out.includes(join(home, name)), r.out);
+    } finally {
+      await dropTempDir(home);
+    }
+  }
+});
+
+Deno.test("check:home-clean (standalone): a user's own `~/.test-*` folder is not a stray", async () => {
+  const home = await tempDir("aio-fakehome-");
+  try {
+    // Not an aio home at all, and an aio home no test names.
+    await Deno.mkdir(join(home, ".test-results"));
+    await aioHome(home, ".test-mine-zz9");
+    const r = await gate(home);
+    assertEquals(r.code, 0, r.out);
+    assert(!r.out.includes(".test-results"), r.out);
   } finally {
     await dropTempDir(home);
   }

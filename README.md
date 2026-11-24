@@ -9,14 +9,14 @@
 </p>
 
 <p align="center">
-  <code>v1.0.27-beta</code> · <a href="LICENSE">MIT</a> ·
+  <code>v1.0.28-final</code> · <a href="LICENSE">MIT</a> ·
   <a href="docs/content.md">Docs</a> ·
   <a href="docs/basics/quickstart.md">Quickstart</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center">
-  🧪 2,902 test files · TypeScript on Deno · used from source via <code>am</code>, no package to install
+  🧪 2,975 test files · TypeScript on Deno · used from source via <code>am</code>, no package to install
 </p>
 
 <p align="center">
@@ -71,16 +71,17 @@ rest:
   server — Deno does not run on iOS)
 - 📦 **One binary** — `deno task compile`
 
-Proven where: every release is gate-built and booted on Linux — server, browser,
-Electron AppImage, and the one-line install on a fresh Ubuntu container. The
-Windows exe under Wine (`test:wine`) is an opt-in gate, not run for every
-release. The desktop packages have been driven by hand on a real Windows 11 and
-a real macOS 14 (Intel) machine in earlier betas; that, the packaged Windows
-exe's security doors, an Android device and iOS have no automated gate. Since
-1.0.19 the suite also runs natively on Windows 11 and an Apple-silicon Mac (run
-by hand each release, not a recorded gate). `deno task check:proof` prints what
-has actually been run, when, and at which commit — and marks a row stale when
-that commit is no longer in the repo.
+Proven where: `deno task check:proof` prints, per platform, what was actually
+run for this release, when, and at which commit — and marks a row stale when the
+commit is gone or that platform's build changed after it. Every release is
+gate-built and booted on Linux: the full suite, server, browser, the Electron
+AppImage, every target's binary started from a foreign directory, and the
+one-line install in a fresh Ubuntu container. What needs another machine — the
+suite on Windows 11 and macOS 14, the Windows exe under Wine, the Android lane
+on an emulator and a phone, the WebKit engine iOS uses — is run by hand and
+recorded as a row there. What nothing can record (a packaged app double-clicked
+on a real desktop, the Windows exe's security doors, a client on another
+machine) is listed there as unproven, not claimed.
 
 ## 🧠 The idea
 
@@ -150,8 +151,8 @@ screen, `am trigger` acts on it.
 | 🚚 **Ship**    | browser · Electron · Android · iOS client · CLI · service · signed updates  |
 | 🛠️ **Operate** | `am` — status, health, logs, state, dispatch, pins, installs                |
 
-A whole client — renderer, protocol, offline queue, CRDT merge — is **85 KB
-gzipped**, 74 KB brotli. `deno task bench:bundle` prints it, and
+A whole client — renderer, protocol, offline queue, CRDT merge — is **88 KB
+gzipped**, 76 KB brotli. `deno task bench:bundle` prints it, and
 `tests/bundle-size.test.ts` keeps this sentence true — both numbers.
 
 ## 🏃 Run any aio app, from its repo
@@ -192,28 +193,28 @@ ones include [Claude Control](https://github.com/riagentic/cc),
 16 of them from one window; each app is cloned from git and built on your
 machine. Their bug reports shaped much of the framework.
 
-**Next:** aio v2, a full rewrite in Rust, is in development and will come as a
-separate repo. This repo is the TypeScript/Deno v1 line.
+**Next:** aio-rs, a full rewrite in Rust, is in development and will come as a
+separate repo. This repo is the TypeScript/Deno v1 line, now in maintenance:
+fixes and platform upkeep, no new features
+([what that covers](docs/basics/support.md)).
 
 ## 🎯 Honestly
 
-- 🧊 **Beta means the surface is frozen, not that the work is done.** An app
-  that compiles and runs against `v1.0.0-alpha76` compiles and runs against
-  every later release of the 1.x line — additions only, enforced by
-  `deno task check:api`, not by good intentions. Versions run `1.0.0-beta`,
-  `1.0.1-beta`, … and the first stable is the same triple without the suffix
-  ([why](docs/basics/semver-policy.md)).
-- 📏 **What is measured, and what is not.** Every release is gate-built and
-  booted on Linux and in a fresh container. Wine is an opt-in gate, not run for
-  every release. A real Windows or macOS machine (driven by hand in earlier
-  betas), a physical Android device and iOS are **not** release gates yet —
-  `deno task check:proof` prints exactly what has been run, and when. Since
-  1.0.19 the suite also runs natively on Windows 11 and an Apple-silicon Mac
-  (run by hand each release, not a recorded gate). The suite is large; it is
-  still one machine's opinion.
+- 🧊 **The surface is frozen for the whole 1.x line, and 1.0.28 is its final
+  release.** An app that compiles and runs against `v1.0.0-alpha76` compiles and
+  runs against every later release of the 1.x line — additions only, enforced by
+  `deno task check:api`, not by good intentions. From here the line is in
+  maintenance: plain `1.0.N` releases with fixes and platform upkeep, nothing
+  new ([policy](docs/basics/semver-policy.md),
+  [support](docs/basics/support.md)).
+- 📏 **What is measured, and what is not.** Linux runs every gate on every
+  release; the other platforms are run by hand and recorded, and
+  `deno task check:proof` prints exactly which rows exist for this commit and
+  which are unproven. The suite is large; it is still the evidence of a few
+  machines, not of every one an app will meet.
 - 🧑‍🔬 **Real apps run on it** (listed above). Their field reports drove most of
-  what changed since alpha52, and they still find bugs — the first beta was
-  re-cut the same evening for one. Expect rough edges; please report them.
+  what changed since alpha52. Maintenance releases exist for what they still
+  find: report it.
 - ✅ **Built for** apps where state is the product — dashboards, ops tools,
   control panels, internal tools, local-first desktop and mobile — and for any
   single web app, portal or content site: SSR, hydration and a per-page `<head>`

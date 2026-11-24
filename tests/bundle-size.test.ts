@@ -308,7 +308,22 @@ const CEILING_GZ = {
   //   · the removal rows' source-scan patterns live in removals.ts (tooling),
   //     −228 B. tests/sync-lazy-load.test.ts and bundle-dev-chunk.test.ts
   //     keep all three from coming back.
-  air: 85,
+  // 85 → 88 for 1.0.28 (measured 90,375 B with the probe; 88 KB by this
+  // gate): +3.0 KB gz, all of it offline sync correctness across tabs of one
+  // app — the shared queue in IndexedDB transactions, where no write can be
+  // based on a stale read (~1.6 KB, with the deploy/rollback import and the
+  // copy older builds read), the localStorage fallback's timed marks, cap,
+  // holds and `expired` drop (~1.0 KB), and the engine deciding a call before
+  // its op is written plus folding its own queued ops in a catch-up
+  // (~0.4 KB). Each has a red-without-it test; a size pass took 0.4 KB back
+  // (shared transaction path, one say-once helper, shorter messages).
+  // 88 → 89 the same release (90,375 → 90,776 B, +401 B): the review round
+  // of the IndexedDB queue — importing queues of builds before 1.0.13, two
+  // removal proofs per imported op, the `storage` listener that rescues an
+  // older tab's last write, restoring an aborted copy, and reopen-once then
+  // fall back on a lost connection (iOS WebKit drops it in the background).
+  // Then import-only (no removal proofs, no restored copy): 91,039 → 90,702 B.
+  air: 89,
   /** The same, plus one cell — measured 2 KB, which is what a cell costs.
    *  84 → 85 for the round after 1.0.12-beta: measured 85.3 (AIR 82.4). Every
    *  byte is a fix with a red-without-it test — SSR/createDom tag-name
@@ -337,7 +352,9 @@ const CEILING_GZ = {
   // "cf" in Chromium; the echo rule in air/prop-write.ts and the per-call
   // start numbers it reads), and `$pending` on the browser cell stub (a page
   // calling it was blank).
-  app: 89,
+  // 89 → 91 for 1.0.28: the same +3 KB as `air` (offline sync across tabs).
+  // 91 → 92: the same +401 B as `air`.
+  app: 92,
 };
 
 const RUN = Deno.env.get("AIO_BUNDLE_SIZE") === "1";

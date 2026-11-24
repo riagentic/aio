@@ -15,6 +15,11 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/riagentic/aio/main/install.ps1 | iex
 ```
 
+The installer writes the directory `am` landed in (`$DENO_INSTALL_ROOT/bin`,
+default `~/.deno/bin`) into your shell profile, then checks `am` from a clean
+login shell. If that check fails it says so and prints the exact `export PATH=…`
+line to add.
+
 Windows needs Git first (`winget install Git.Git`); stock PowerShell 5.1 is
 enough. These docs show POSIX shell lines —
 [aio on Windows and macOS](windows-macos.md) has their PowerShell spellings and
@@ -66,8 +71,8 @@ target) and `deno task build --targets=electron|android` (any other target;
 are scaffolded too.
 
 It is also **pinned to an exact aio version**, recorded in its own `deno.json`
-(`"aioVersion": "v1.0.0-beta"`) and committed with your code. So the app you
-push is the app your colleague builds:
+(`"aioVersion": "v1.0.28"`) and committed with your code. So the app you push is
+the app your colleague builds:
 
 ```sh
 git clone <your-app>
@@ -125,7 +130,7 @@ Do **not** install from a `jsr:@riagentic/aio@^1.0.0-alpha` range.
 `1.0.0-alphaN` prereleases sort lexically, so that range resolves to `alpha9`
 (`'9' > '2'`) and Deno caches the mis-resolution — the reason JSR stopped being
 the default (CHANGELOG, "Why JSR is no longer the default"). If you use JSR at
-all, pin an exact version: `jsr:@riagentic/aio@1.0.0-alpha68`.
+all, pin an exact version: `jsr:@riagentic/aio@1.0.28`.
 
 ### deno.json (what `am create` generates)
 
@@ -135,7 +140,7 @@ This is the file it writes for `am create my-app` (browser target):
 
 ```json
 {
-  "aioVersion": "v1.0.0-beta",
+  "aioVersion": "v1.0.28",
   "title": "my-app",
   "version": "0.1",
   "client": "browser",
@@ -200,7 +205,7 @@ This is the file it writes for `am create my-app` (browser target):
 }
 ```
 
-- `"jsxImportSource": "aio"` — uses air, the built-in renderer (84 KB gzipped
+- `"jsxImportSource": "aio"` — uses air, the built-in renderer (88 KB gzipped
   with the client runtime, zero deps)
 - `"aio/jsx-runtime"` entry is required so the JSX compiler can resolve the
   runtime when it rewrites `<div/>` into `jsx()` calls
@@ -228,11 +233,11 @@ git clone https://github.com/riagentic/aio dep/aio
 #### JSR variant (`am create --jsr`)
 
 `--jsr` swaps every `./dep/aio/…` specifier for an **exact** pin
-(`jsr:@riagentic/aio@1.0.0-beta`, `…@1.0.0-beta/air`, …), drops the bare-dep
-entries, which JSR resolves transitively, and writes no `aioVersion` (the
-specifiers are the pin). Tasks change the same way —
-`"doctor": "deno run -A jsr:@riagentic/aio@1.0.0-beta/doctor"`. Never a range;
-see the note above.
+(`jsr:@riagentic/aio@1.0.28`, `…@1.0.28/air`, …), drops the bare-dep entries,
+which JSR resolves transitively, and writes no `aioVersion` (the specifiers are
+the pin). Tasks change the same way —
+`"doctor": "deno run -A jsr:@riagentic/aio@1.0.28/doctor"`. Never a range; see
+the note above.
 
 The rest of the project (`import { cell } from "aio"`) is unchanged — the import
 map abstracts the source.

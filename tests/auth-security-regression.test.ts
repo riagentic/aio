@@ -4,6 +4,7 @@ import { within } from "./within.ts";
 import { assert, assertEquals } from "@std/assert";
 import { _resetAuthFails } from "../src/server/server-auth.ts";
 import { freePort } from "../src/testing/server-test.ts";
+import { awaitStableTotpWindow } from "./totp-window-helper.ts";
 
 const PORT = freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -238,6 +239,7 @@ Deno.test("regression: a TOTP code cannot be used twice", async () => {
     await import("../src/server/auth-totp.ts");
   _resetTotpReplay();
   const secret = generateTotpSecret();
+  await awaitStableTotpWindow(5_000); // a code for step - 1 must not go two windows stale
   const step = Math.floor(Date.now() / 30_000);
   const code = await totpCode(secret, step);
 
@@ -300,6 +302,7 @@ Deno.test("regression: TOTP cannot be re-enrolled while it is enabled", async ()
 
     const setup = await post("totp/setup", undefined, session);
     const { secret } = await setup.json();
+    await awaitStableTotpWindow(5_000); // a code for step - 1 must not go two windows stale
     const step = Math.floor(Date.now() / 30_000);
     const en = await post(
       "totp/enable",

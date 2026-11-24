@@ -30,6 +30,9 @@ async function main(): Promise<void> {
     Deno.exit(1);
   }
 
+  // The README labels the last release `v<VERSION>-final` (release-check's
+  // `readmeBadgeShows` accepts the same two spellings).
+  const isCurrent = (v: string) => v === expected || v === `${expected}-final`;
   const issues: string[] = [];
   const seen = new Map<string, string[]>();
   // Every hard gate below appends here instead of exiting at the first one:
@@ -48,7 +51,7 @@ async function main(): Promise<void> {
         const loc = `${label}:${i + 1}`;
         if (!seen.has(v)) seen.set(v, []);
         seen.get(v)!.push(loc);
-        if (v !== expected) {
+        if (!isCurrent(v)) {
           issues.push(`  ${loc}  found v${v} (expected v${expected})`);
         }
       }
@@ -89,7 +92,7 @@ async function main(): Promise<void> {
   console.log(`Version check: v${expected}`);
   console.log(`Found ${seen.size} version(s) across docs:\n`);
   for (const [v, locs] of [...seen.entries()].sort()) {
-    const status = v === expected ? "✓" : "✗";
+    const status = isCurrent(v) ? "✓" : "✗";
     console.log(
       `  ${status} v${v}  (${locs.length} occurrence${
         locs.length > 1 ? "s" : ""

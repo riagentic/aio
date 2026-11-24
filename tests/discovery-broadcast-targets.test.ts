@@ -360,8 +360,13 @@ Deno.test("discovery: discoverAioApps sends one probe per target, and lists an a
     // listener hears the probe once per target that is a real broadcast
     // address here — at least the limited one and, where an interface has a
     // LAN, that LAN's. (A tunnel's "broadcast" address is its far side.)
+    // macOS hands only one of them back to its own sockets (measured on
+    // 27.2.1: one heard for three targets, every send accepted), so there
+    // the count proves the probe went out, and Linux/Windows prove one per
+    // target.
+    const loopsEach = Deno.build.os !== "darwin";
     assert(
-      probes >= Math.min(2, targets.length),
+      probes >= Math.min(loopsEach ? 2 : 1, targets.length),
       `${probes} probe(s) heard for ${targets.join(", ")}`,
     );
     // Heard several times, answered several times, each answer from the

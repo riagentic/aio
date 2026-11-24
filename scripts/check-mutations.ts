@@ -453,9 +453,9 @@ export const LEDGER: readonly Mutation[] = [
       "a standalone store from before version stamps, already in the declared shape, runs onMigrate from v0 and corrupts current data",
     file: "src/standalone-air.ts",
     find:
-      "          if (drift.length === 0) {\n            storedVersions[c] = info.version;",
+      "            if (drift.length === 0) {\n              storedVersions[c] = info.version;",
     replace:
-      "          if (drift.length < 0) {\n            storedVersions[c] = info.version;",
+      "            if (drift.length < 0) {\n              storedVersions[c] = info.version;",
     test: "tests/standalone-migrate-restore.test.ts",
     filter:
       "standalone restore: a store from before version stamps, already in the declared shape, is not migrated from v0",
@@ -4116,9 +4116,9 @@ export const LEDGER: readonly Mutation[] = [
     what:
       "the update's smoke probe spawns on the app's thread — Windows' antivirus scan inside CreateProcess freezes the app 16–20 s",
     file: "src/server/updates-apply.ts",
-    find: "    out = await probeOffThread(path, args, timeoutMs);",
+    find: "    out = await probeOffThread(path, args, timeoutMs, {",
     replace:
-      '    new Deno.Command(path, { args, stdout: "null", stderr: "null" }).spawn();\n    out = await probeOffThread(path, args, timeoutMs);',
+      '    new Deno.Command(path, { args, stdout: "null", stderr: "null" }).spawn();\n    out = await probeOffThread(path, args, timeoutMs, {',
     test: "tests/updates-apply.test.ts",
     filter: "smoke test: the probe's spawn never blocks the app's thread",
   },
@@ -4614,8 +4614,8 @@ export const LEDGER: readonly Mutation[] = [
     what:
       "logger: a line logged right before Deno.exit() never reached app.log (the file sink's timer never ran)",
     file: "src/diagnostics/logger-core.ts",
-    find: "    for (const l of [..._unflushed]) flushAtExit(l);",
-    replace: "    for (const l of [..._unflushed]) void l;",
+    find: "  for (const l of [..._unflushed]) flushAtExit(l);",
+    replace: "  for (const l of [..._unflushed]) void l;",
     test: "tests/logger-flush-at-exit.test.ts",
     filter: "logger: a line logged right before Deno.exit() reaches app.log",
   },
@@ -4832,10 +4832,8 @@ export const LEDGER: readonly Mutation[] = [
     what:
       "lock prune: dropping a temp dir judged its lock dirs as if the root still lived",
     file: "src/server/lock-dir.ts",
-    find:
-      "    if (name.includes(tag) && pruneDeadLockDirAt(join(base, name), true)) n++;",
-    replace:
-      "    if (name.includes(tag) && pruneDeadLockDirAt(join(base, name))) n++;",
+    find: "      pruneDeadLockDirAt(join(base, name), true)\n    ) n++;",
+    replace: "      pruneDeadLockDirAt(join(base, name))\n    ) n++;",
     test: "tests/lock-prune-untagged-root-gone.test.ts",
     filter:
       "lock prune: dropping a temp dir removes its tagged lock dir holding an untagged dead watch file",
@@ -6271,8 +6269,8 @@ export const LEDGER: readonly Mutation[] = [
     what:
       "browser worker: the web build leaves the worker bundles out of the site — not copied, not precached, not digest-pinned",
     file: "src/build/build-web.ts",
-    find: "  await copyWorkerBundles(dist, outDir);",
-    replace: "",
+    find: "    await copyWorkerBundles(dist, outDir),\n",
+    replace: "    [] as string[],\n",
     test: "tests/browser-worker-bundle.test.ts",
     filter:
       "targets: the web folder and the APK's assets carry every worker bundle, and the service worker precaches and pins them",
@@ -7255,6 +7253,11 @@ async function makeScratch(i: number): Promise<string> {
     if (init.code !== 0) throw new Error(`git init failed:\n${init.out}`);
   }
   await Deno.mkdir(`${dir}/.aio-test-home`, { recursive: true });
+  // The test root sits BESIDE the tree, never in it: a test that runs a
+  // packaged app from a "foreign" cwd (no deno.json above it) gets its cwd
+  // from here, and one inside the tree finds the tree's deno.json instead.
+  scratchDirs.push(`${dir}.root`);
+  await Deno.mkdir(`${dir}.root`);
   return dir;
 }
 
@@ -7276,6 +7279,11 @@ async function runTest(
     env: {
       ...Deno.env.toObject(),
       AIO_APPS_DIR: `${scratch}/.aio-test-home`,
+      // A mutated test that hangs is killed before its `finally` — its temp
+      // dirs go with the scratch's own root instead of piling up in the real
+      // ones.
+      AIO_TEST_ROOT: `${scratch}.root`,
+      TMPDIR: `${scratch}.root`,
       NO_COLOR: "1",
       ...m.env,
     },

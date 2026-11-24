@@ -31,11 +31,11 @@ import {
   freePort,
   kill,
   makeApp,
-  REPO_ROOT,
 } from "./e2e-app-harness.ts";
 import { testDisplayEnv } from "../src/testing/test-display.ts";
 import { guestPreload } from "../src/protocol/guest-preload.ts";
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
+import { ELECTRON_BIN } from "./electron-test-runtime.ts";
 
 const GATE = Deno.env.get("AIO_BUILD_E2E") === "1" &&
   Deno.env.get("AIO_BUILD_ELECTRON") === "1";
@@ -385,10 +385,7 @@ Deno.test({
           dir,
           g,
           {
-            ELECTRON_PATH: join(
-              REPO_ROOT,
-              "node_modules/electron/dist/electron",
-            ),
+            ELECTRON_PATH: ELECTRON_BIN,
           },
         );
         assertGuests(g, devLog, "dev");

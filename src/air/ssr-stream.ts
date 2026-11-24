@@ -21,7 +21,9 @@ import {
   keepLeadingNewline,
   RAW_TEXT_ELEMENTS,
   rawTextContent,
+  ssrChildScope,
   ssrCloseSelect,
+  ssrInNoscript,
   ssrOpenSelect,
   ssrOptionProps,
   TEXT_CONTENT_ELEMENTS,
@@ -158,6 +160,7 @@ function _renderSync(
   if (selfClosing) return html;
   const areaText = _ssrTextareaText(vnode);
   const inSelect = ssrOpenSelect(render, tag, ownValue);
+  scope = ssrChildScope(scope, tag); // see rawTextContent
   const start = html.length;
   try {
     if (_hasRawHtml(vnode.props)) {
@@ -172,7 +175,7 @@ function _renderSync(
           ? (inner.n++, String(child))
           : dropSlotMarkers(_renderSync(child, inner, scope));
       }
-      html += rawTextContent(tag, text, isDevMode());
+      html += rawTextContent(tag, text, isDevMode(), ssrInNoscript(scope));
     } else {
       const inner: SsrNodes = { n: 0 };
       const text = TEXT_CONTENT_ELEMENTS.has(tag);
@@ -564,6 +567,7 @@ async function* _stream(
   yield open;
   if (selfClosing) return 1;
   const inSelect = ssrOpenSelect(render, tag, ownValue);
+  scope = ssrChildScope(scope, tag); // see rawTextContent
   try {
     if (_hasRawHtml(vnode.props)) {
       yield (vnode.props.dangerouslySetInnerHTML as { __html: string }).__html;
@@ -581,7 +585,9 @@ async function* _stream(
           }
         }
       }
-      if (text) yield rawTextContent(tag, text, isDevMode());
+      if (text) {
+        yield rawTextContent(tag, text, isDevMode(), ssrInNoscript(scope));
+      }
     } else if (tag === "pre" || tag === "listing" || tag === "textarea") {
       yield* _keepLeadingNewline(tag, vnode.children, scope);
     } else if (tag === "title") {

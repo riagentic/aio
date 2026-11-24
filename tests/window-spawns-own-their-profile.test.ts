@@ -80,6 +80,17 @@ const SAFE: Record<string, { why: string; has?: RegExp[]; never?: RegExp[] }> =
       has: [/argv: \["--client=electron"\]/],
       never: [LAUNCH[1]!, LAUNCH[2]!],
     },
+    "electron-renderer-log.test.ts": {
+      why:
+        "the binary runs as plain Node (ELECTRON_RUN_AS_NODE): no window, no profile",
+      has: [/env: \{ ELECTRON_RUN_AS_NODE: "1" \}/],
+      never: [LAUNCH[0]!, LAUNCH[1]!, LAUNCH[2]!],
+    },
+    "electron-test-runtime.ts": {
+      why: "names the binary for the tests; its one spawn is `deno info`",
+      has: [/args: \["info", "--json"\]/],
+      never: [LAUNCH[0]!, LAUNCH[1]!, LAUNCH[2]!],
+    },
     "electron-runtime-fetch.test.ts": {
       why: "resolves which Electron would run; launches none",
       never: [LAUNCH[0]!, LAUNCH[2]!],

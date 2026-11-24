@@ -330,6 +330,110 @@ export async function isKnownOpId(db: DB, id: string): Promise<boolean> {
   return rows.length > 0;
 }
 
+// A refusal record never outranks what the store knows: an op with a live
+// row or a tombstone was applied, and is acknowledged as a duplicate.
+const REFUSED_UNKNOWN = `NOT EXISTS (SELECT 1 FROM sync_ops o WHERE o.id = r.id)
+  AND NOT EXISTS (SELECT 1 FROM sync_compacted_ids t WHERE t.id = r.id)`;
+
+/** The reason this store refused op `id` with, or undefined.
+ *
+ *  A refused op leaves no row and no tombstone (`isKnownOpId` says unknown),
+ *  so without this record a resend after a restart, a deploy or the handler's
+ *  in-memory cap was applied — while its author had been told "refused". */
+export async function refusedReason(
+  db: DB,
+  id: string,
+): Promise<string | undefined> {
+  const { rows } = await db.query<{ reason: string }>(
+    `SELECT r.reason FROM sync_refusals r WHERE r.id = ? AND ${REFUSED_UNKNOWN}`,
+    [id],
+  );
+  return rows[0]?.reason;
+}
+
+/** Up to `limit` refusal records, newest first — the ones a resend is
+ *  likeliest to meet. Unswept ones too: whether a record has expired is the
+ *  sweep's to say (`refusalSweep`). */
+export async function loadRefusals(
+  db: DB,
+  limit: number,
+): Promise<{ id: string; reason: string }[]> {
+  const { rows } = await db.query<{ id: string; reason: string }>(
+    `SELECT r.id, r.reason FROM sync_refusals r WHERE ${REFUSED_UNKNOWN}
+     ORDER BY r.at DESC LIMIT ?`,
+    [limit],
+  );
+  return rows;
+}
+
+/** Kinds of refusal record (`sync_refusals.door`). */
+export const REFUSAL = {
+  /** Decided on the op's row (a method, `validate`): kept from the refusal. */
+  decided: 0,
+  /** At the door (an unknown cell, access, quarantine): from the refusal. */
+  door: 1,
+  /** An op stamped beyond the drift limit: kept from its stamp. */
+  ahead: 2,
+} as const;
+
+/** The statements sweeping every cell's refusal records older than that
+ *  cell's tombstone window as it is now (`windows`: every known cell), and
+ *  every other cell's older than `otherMs`. One indexed range each. */
+export function refusalSweep(
+  now: number,
+  windows: [cell: string, ms: number][],
+  otherMs: number,
+): { sql: string; params: unknown[] }[] {
+  return [
+    ...windows.map(([cell, ms]) => ({
+      sql: "DELETE FROM sync_refusals WHERE cell = ? AND at < ?",
+      params: [cell, now - ms],
+    })),
+    {
+      sql: `DELETE FROM sync_refusals WHERE at < ?${
+        windows.length === 0
+          ? ""
+          : ` AND cell NOT IN (${windows.map(() => "?").join(", ")})`
+      }`,
+      params: [now - otherMs, ...windows.map(([cell]) => cell)],
+    },
+  ];
+}
+
+/** How many records of each kind the store keeps (`REFUSAL`). A scan of
+ *  the table, run only after a sweep — the handler counts in memory between
+ *  them. */
+export async function refusalCounts(db: DB): Promise<Map<number, number>> {
+  const { rows } = await db.query<{ door: number; n: number }>(
+    "SELECT door, COUNT(*) AS n FROM sync_refusals GROUP BY door",
+  );
+  return new Map(rows.map((r) => [r.door, r.n]));
+}
+
+/** The statement recording a refusal of `id` from `at`, of `kind` — never
+ *  over an earlier one (its reason is the one the origin was told). */
+export function refusalInsert(
+  id: string,
+  cell: string,
+  reason: string,
+  at: number,
+  kind: number,
+): { sql: string; params: unknown[] } {
+  return {
+    sql: `INSERT OR IGNORE INTO sync_refusals (id, cell, reason, at, door)
+          VALUES (?, ?, ?, ?, ?)`,
+    params: [id, cell, reason, at, kind],
+  };
+}
+
+/** The statement dropping the furthest-ahead record of an op refused for
+ *  its stamp (`REFUSAL.ahead`). */
+export const REFUSAL_EVICT_AHEAD = {
+  sql: `DELETE FROM sync_refusals WHERE id = (SELECT id FROM sync_refusals
+        WHERE door = ${REFUSAL.ahead} ORDER BY at DESC LIMIT 1)`,
+  params: [],
+};
+
 /** The `server_ts` an op was stamped with, wherever that fact still lives —
  *  the live row, or the compaction tombstone that replaced it. `null` when the
  *  op is unknown, or when the tombstone predates the `server_ts` column

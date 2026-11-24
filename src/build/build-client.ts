@@ -8,6 +8,7 @@ import { join } from "@std/path";
 import {
   chmodIfSupported,
   copyDir,
+  ensureAppimageRuntime,
   ensureAppimagetool,
   formatMb,
   misplacedIconHint,
@@ -133,7 +134,8 @@ Categories=Utility;
   await Deno.mkdir(cfg.outDir ?? root, { recursive: true });
   const appImageOut = join(cfg.outDir ?? root, `aio-client-${arch}.AppImage`);
   console.log("[appimage] packaging aio-client...");
-  if (!await runAppimagetool(toolPath, appDir, appImageOut, arch)) {
+  const runtime = await ensureAppimageRuntime(arch, toolCacheDir());
+  if (!await runAppimagetool(toolPath, appDir, appImageOut, arch, runtime)) {
     console.error("[appimage] \u2717 appimagetool failed");
     Deno.exit(1);
   }

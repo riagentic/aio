@@ -13,7 +13,7 @@
 // answerable to the shell it stands in for.
 //
 // Same gate and harness shape as tests/electron-ipc.test.ts: opt in with
-// ELECTRON_E2E=1, needs node_modules/.bin/electron and a display (a nested
+// ELECTRON_E2E=1, needs the tool-cache Electron (tests/electron-test-runtime.ts) and a display (a nested
 // Xephyr on :77 is started for it, so no window lands on your desktop).
 import { childEnv } from "./e2e-app-harness.ts";
 import { assert, assertEquals } from "@std/assert";
@@ -24,8 +24,8 @@ import { createUDSListener } from "../src/server/aio.ts";
 import { freePort } from "../src/testing/server-test.ts";
 import { testDisplayEnv } from "../src/testing/test-display.ts";
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
+import { ELECTRON_BIN, ELECTRON_MISSING } from "./electron-test-runtime.ts";
 
-const ELECTRON_BIN = "node_modules/.bin/electron";
 const DEV_PORT = freePort();
 const CDP_PORT = freePort();
 
@@ -46,7 +46,7 @@ function shouldSkip(): string | null {
   try {
     Deno.statSync(ELECTRON_BIN);
   } catch {
-    return "Electron not installed — run: deno task install:electron";
+    return ELECTRON_MISSING;
   }
   if (!Deno.env.get("DISPLAY") && !Deno.env.get("WAYLAND_DISPLAY")) {
     return "no display (set DISPLAY or WAYLAND_DISPLAY)";

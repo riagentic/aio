@@ -13,7 +13,7 @@ import {
   _insideMount,
   _setCurrentCollector,
 } from "./renderer-state.ts";
-import { _inSsrCall } from "./vdom-ssr.ts";
+import { _inSsrCall, _ssrHooks } from "./vdom-ssr.ts";
 import { bindingChord, keycapMatch } from "./key-chord.ts";
 import { _ssrRenderCurrent } from "./ssr-render.ts";
 
@@ -573,11 +573,13 @@ export function onWindowEvent(
  * Must be called inside a component function body during render.
  *  @tier Core */
 export function useRef<T>(initial: T): { current: T } {
-  if (!_currentCollector) {
+  // A server component call has slots too: they last for the passes of that
+  // one call (see `_ssrComponent`).
+  const collector = _ssrHooks() ?? _currentCollector;
+  if (!collector) {
     _warnOutsideRender("useRef", "ref");
     return { current: initial };
   }
-  const collector = _currentCollector;
   if (!collector.refs) collector.refs = [];
   if (collector.refIndex === undefined) collector.refIndex = 0;
   const idx = collector.refIndex++;
@@ -607,11 +609,11 @@ export function useRef<T>(initial: T): { current: T } {
  * ```
  *  @tier Core */
 export function useSignal<T>(initial: T): Signal<T> {
-  if (!_currentCollector) {
+  const collector = _ssrHooks() ?? _currentCollector;
+  if (!collector) {
     _warnOutsideRender("useSignal", "signal");
     return signal(initial);
   }
-  const collector = _currentCollector;
   if (!collector.refs) collector.refs = [];
   if (collector.refIndex === undefined) collector.refIndex = 0;
   const idx = collector.refIndex++;
@@ -701,10 +703,9 @@ export function _useWireId(): string {
 function _hookId(wire: boolean): string {
   const p = wire ? "w" : "r";
   const nextSsr = wire ? _nextSsrWireId : _nextSsrId;
-  if (!_currentCollector) {
-    return `:${p}${nextSsr()}:`;
-  }
-  const collector = _currentCollector;
+  const ssr = _ssrHooks();
+  const collector = ssr ?? _currentCollector;
+  if (!collector) return `:${p}${nextSsr()}:`;
   if (!collector.refs) collector.refs = [];
   if (collector.refIndex === undefined) collector.refIndex = 0;
   const idx = collector.refIndex++;
@@ -712,7 +713,7 @@ function _hookId(wire: boolean): string {
     const root = _activeRoot;
     // Hydrating: continue the per-root sequence renderToString used (it
     // restarts at 0 too), so the id matches the server's markup.
-    const id = !root
+    const id = !root || ssr
       ? `:${p}${nextSsr()}:`
       : root._ssrIds
       ? `:${p}${

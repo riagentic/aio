@@ -29,6 +29,7 @@ import { Browser, type HostKey } from "../src/ui/browser.ts";
 import { testDisplayEnv } from "../src/testing/test-display.ts";
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
 import { join } from "@std/path";
+import { ELECTRON_BIN, ELECTRON_MISSING } from "./electron-test-runtime.ts";
 
 type Handler = (...a: unknown[]) => unknown;
 type Input = {
@@ -288,13 +289,11 @@ Deno.test("host keys: <Browser onHostKey> receives the relayed event, newest han
 // Opt-in like every real-window test (ELECTRON_E2E=1), and ONLY on the nested
 // test display — never the user's desktop.
 
-const ELECTRON_BIN = "node_modules/.bin/electron";
-
 function e2eSkip(): string | null {
   try {
     Deno.statSync(ELECTRON_BIN);
   } catch {
-    return "Electron not installed";
+    return ELECTRON_MISSING;
   }
   if (!Deno.env.get("ELECTRON_E2E")) return "set ELECTRON_E2E=1 to run";
   if (!testDisplayEnv().DISPLAY) return "no nested test display";

@@ -503,10 +503,17 @@ export async function launchChromium(
  *  profile's `DevToolsActivePort` file — asking for port 0 is what keeps two
  *  parallel test files from racing for one fixed port.
  *
- *  The loop returns the moment the page is up; `timeoutMs` only bounds a
- *  browser that never comes up. 10 s was missed by a cold start on a loaded
- *  machine (a full parallel suite beside an APK build: no DevToolsActivePort
- *  yet at 10 s), which is a slow start, not a hung one. */
+ *  The loop returns the moment the page is up; `timeoutMs` bounds a browser
+ *  that never comes up. 10 s was missed by a cold start on a loaded machine (a
+ *  full parallel suite beside an APK build: no DevToolsActivePort yet at
+ *  10 s), which is a slow start, not a hung one.
+ *
+ *  Every wait inside it is bounded, and the page must answer one expression
+ *  before it is handed back: a browser can open its DevTools port and then
+ *  answer nothing (measured: Brave 157 headless on macOS — even `--dump-dom`
+ *  never returns). Unbounded, that was a test hung for hours on its first
+ *  `Runtime.evaluate`; now it is this error, naming the way out. On any throw
+ *  the browser is closed — a caller's `finally` usually starts after this. */
 export async function chromiumPage(
   browser: LaunchedChromium,
   timeoutMs = 30_000,
@@ -514,17 +521,24 @@ export async function chromiumPage(
   const deadline = Date.now() + timeoutMs;
   let port = 0;
   let lastErr: unknown = null;
-  while (Date.now() < deadline) {
+  let wsUrl: string | null = null;
+  while (!wsUrl && Date.now() < deadline) {
     const exited = await Promise.race([
       browser.proc.status.then((s) => s),
       new Promise<null>((r) => setTimeout(() => r(null), 50)),
     ]);
     if (exited) {
+      await browser.close();
       throw new Error(
         `[aio] headless Chromium exited (code ${exited.code}) before it ` +
           `opened its DevTools port`,
       );
     }
+    const abort = new AbortController();
+    const timer = setTimeout(
+      () => abort.abort(new Error("no answer from /json")),
+      Math.max(1, Math.min(5_000, deadline - Date.now())),
+    );
     try {
       if (!port) {
         const text = await Deno.readTextFile(
@@ -532,19 +546,60 @@ export async function chromiumPage(
         );
         port = Number(text.split("\n")[0]);
       }
-      const r = await fetch(`http://127.0.0.1:${port}/json`);
+      const r = await fetch(`http://127.0.0.1:${port}/json`, {
+        signal: abort.signal,
+      });
       const targets = await r.json() as {
         type: string;
         webSocketDebuggerUrl: string;
       }[];
-      const page = targets.find((t) => t.type === "page");
-      if (page) return await cdpConnect(page.webSocketDebuggerUrl);
+      wsUrl = targets.find((t) => t.type === "page")?.webSocketDebuggerUrl ??
+        null;
     } catch (e) {
       lastErr = e; // not up yet — the loop is the wait
+    } finally {
+      clearTimeout(timer);
     }
   }
-  throw new Error(
-    `[aio] headless Chromium opened no DevTools page within ${timeoutMs}ms` +
-      (lastErr ? ` (last: ${lastErr})` : ""),
-  );
+  if (!wsUrl) {
+    await browser.close();
+    throw new Error(
+      `[aio] headless Chromium opened no DevTools page within ${timeoutMs}ms` +
+        (lastErr ? ` (last: ${lastErr})` : ""),
+    );
+  }
+  let session: CdpSession;
+  try {
+    session = await cdpConnect(wsUrl);
+  } catch (e) {
+    await browser.close();
+    throw e;
+  }
+  const answerMs = Math.max(5_000, deadline - Date.now());
+  if (!(await answersScript(session, answerMs))) {
+    await session.close();
+    await browser.close();
+    throw new Error(
+      `[aio] the headless browser opened its DevTools page but ran no script ` +
+        `within ${answerMs}ms — this browser does not work headless here. ` +
+        `Set $CHROMIUM_BIN to another Chromium/Chrome (Chrome for Testing ` +
+        `works) or pass { browserPath }.`,
+    );
+  }
+  return session;
+}
+
+/** Does the page evaluate one expression within `ms`? An error ANSWER is an
+ *  answer (the browser runs); only silence is not. */
+async function answersScript(s: CdpSession, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      s.call("Runtime.evaluate", { expression: "1", returnByValue: true })
+        .then(() => true, () => true),
+      new Promise<boolean>((r) => timer = setTimeout(() => r(false), ms)),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

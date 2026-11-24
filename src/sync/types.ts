@@ -80,6 +80,12 @@ export interface SyncOp {
   confirmed: boolean;
   /** Client-side creation timestamp (ms) for TTL-based eviction during backpressure. */
   _clientTs?: number;
+  /** Made by a build that re-makes a stale-refused op under an id derived
+   *  from its own (`reissueStale`): every tab of such a build that re-makes
+   *  it makes the same op, which the server applies once. An op without it —
+   *  an older build's, imported into this queue — is never re-made here: its
+   *  own tab re-makes it under an id only that tab knows. */
+  _remake?: 1;
   /** Server-issued monotonic timestamp — stamped on server broadcasts so
    *  peers can advance their sync cursor as they apply the op. */
   serverTs?: number;
@@ -120,6 +126,11 @@ export interface OpRejectedMessage {
   reason: string;
   /** See `AckMessage.serverNow` — sent with a clock-drift or stale refusal. */
   serverNow?: number;
+  /** The server refused this op before, with this reason, and this is the
+   *  same refusal again (`refuseIfRefusedBefore`). Additive, informational:
+   *  no client branches on it — whether the first answer reached anyone is
+   *  not something a client can know, and a refusal must never go unreported. */
+  again?: true;
 }
 
 /**

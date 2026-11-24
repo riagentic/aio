@@ -21,13 +21,13 @@ import {
 } from "../src/electron/electron-shared.ts";
 import { testDisplayEnv } from "../src/testing/test-display.ts";
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
+import { ELECTRON_BIN, ELECTRON_MISSING } from "./electron-test-runtime.ts";
 
-const ELECTRON_BIN = "node_modules/.bin/electron";
 function e2eSkip(): string | null {
   try {
     Deno.statSync(ELECTRON_BIN);
   } catch {
-    return "Electron not installed";
+    return ELECTRON_MISSING;
   }
   if (!Deno.env.get("ELECTRON_E2E")) return "set ELECTRON_E2E=1 to run";
   if (!testDisplayEnv().DISPLAY) return "no nested test display";

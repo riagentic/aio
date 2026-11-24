@@ -19,9 +19,9 @@ Create a directory and add `deno.json`:
     "jsxImportSource": "aio"
   },
   "imports": {
-    "aio": "jsr:@riagentic/aio@1.0.0-beta",
-    "aio/air": "jsr:@riagentic/aio@1.0.0-beta/air",
-    "aio/jsx-runtime": "jsr:@riagentic/aio@1.0.0-beta/jsx-runtime",
+    "aio": "jsr:@riagentic/aio@1.0.28",
+    "aio/air": "jsr:@riagentic/aio@1.0.28/air",
+    "aio/jsx-runtime": "jsr:@riagentic/aio@1.0.28/jsx-runtime",
     "esbuild": "npm:esbuild@^0.25"
   },
   "tasks": {
@@ -384,7 +384,7 @@ mocking needed.
 Compile to a standalone binary:
 
 ```sh
-deno run -A jsr:@riagentic/aio@1.0.0-beta/build --compile --service
+deno run -A jsr:@riagentic/aio@1.0.28/build --compile --service
 ```
 
 This produces two files: a binary and a systemd unit file. The binary is

@@ -68,7 +68,7 @@ Deno.test("L16: every declared drop reason is one the buffer can actually emit",
     new URL("../src/sync/op-buffer.ts", import.meta.url),
   );
   const declared = src
-    .match(/reason:\s*((?:"[a-z-]+"\s*\|?\s*)+),/)?.[1]
+    .match(/export type OpDropReason =((?:\s*\|?\s*"[a-z-]+")+);/)?.[1]
     ?.match(/"([a-z-]+)"/g)
     ?.map((q) => q.slice(1, -1)) ?? [];
   assert(declared.length > 0, "could not read the reason union");

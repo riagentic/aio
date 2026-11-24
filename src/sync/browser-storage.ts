@@ -16,12 +16,114 @@ type CellDoc = {
    *  document's line of writes has seen — so that tab can tell an op taken
    *  out on purpose from one lost to a stale write (see `repair`). */
   seen?: Record<string, number>;
+  /** Per tab, when its `seen` mark was RELEASED: the tab's own ops in this
+   *  cell had all left the queue at its last write. Kept for
+   *  {@linkcode SEEN_MARK_TTL_MS}, then pruned. Additive: older builds carry
+   *  it unread. */
+  seenAt?: Record<string, number>;
+  /** Per tab, the last time its mark was known HELD: written by the tab while
+   *  it still queued ops here, or — a mark with no time at all (its tab
+   *  closed with ops queued, or an older build wrote it) — when a writer
+   *  first saw it. Kept for {@linkcode HELD_MARK_TTL_MS}, then pruned.
+   *  Additive like `seenAt`. */
+  heldAt?: Record<string, number>;
+  /** When it was written (`Date.now()`), and by which tab (`atBy`). Older
+   *  builds write neither but carry both over when they rewrite the
+   *  document, so `at` dates a write only when `atBy` is its writer (`by`).
+   *  A `storage` event for a write dated older than
+   *  {@linkcode SEEN_MARK_TTL_MS} is never acted on — the marks that would
+   *  have answered it may be pruned. */
+  at?: number;
+  atBy?: string;
+  /** When SEEN_MARKS_CAP last dropped marks — so a tab (or a twin acting for
+   *  it) that finds a mark gone can tell it may have been PRUNED, not lost.
+   *  Forgotten after {@linkcode HELD_MARK_TTL_MS}. Additive. */
+  capped?: number;
   /** The tab that wrote it last, and the ops that write added — queued or
    *  put back (see the `storage` listener). */
   by?: string;
   q?: string[];
   snapshot?: { state: unknown; hlc: HLC; serverTs?: number };
 };
+
+// ── How long a released `seen` mark is kept ──────────────────────────────
+// A tab's mark is the proof that its ops left the queue ON PURPOSE (pruned,
+// confirmed, or refused on its own view — "not applied and not queued"). It
+// used to be deleted the moment the tab's last op left, so a twin acting on a
+// read from before that — its `storage` event for the tab's earlier write
+// arriving late — found the op missing and no mark, took it for an op lost to
+// a stale write and put it back: the next flush sent a refused call to the
+// server, which applied it (twin-tab chaos seed 556416109; pinned by
+// tests/sync/twin-tab-refused-stays-refused.test.ts).
+//
+// Nothing in the engine bounds how stale a tab's read can be: storage events
+// cross tabs in milliseconds, but a frozen or throttled background tab hears
+// them when it resumes. So the window is a fixed, generous one, and it is made
+// to hold from BOTH sides: a released mark lives at least this long, and a
+// `storage` event for a write older than this is never acted on (`at`).
+// Marks are pruned on writes (no timers), and SEEN_MARKS_CAP bounds the
+// document whatever the clock does.
+const SEEN_MARK_TTL_MS = 10 * 60_000;
+// A mark that was never released — its tab still queues ops, or closed while
+// it did — is pruned only after this long untouched (`heldAt`). Its tab may
+// be alive and merely idle with ops queued (a laptop asleep, a tab frozen in
+// the background): pruned, its own next read could no longer tell an op a
+// twin took out on purpose from one lost to a stale write. Long enough for
+// that; finite, so a dead tab's mark cannot outlive it for good.
+const HELD_MARK_TTL_MS = 7 * 24 * 60 * 60_000;
+/** Most marks one cell document keeps. Past it, held marks go first (dead
+ *  tabs' among them), oldest first, then released ones — a released mark is
+ *  young by definition and is the one the window must keep. The writing tab's
+ *  own mark is never pruned. Far above any real number of live tabs. */
+const SEEN_MARKS_CAP = 256;
+
+/** Time every mark (a mark with none is first seen `now`), drop the expired
+ *  and stray entries, and — past {@linkcode SEEN_MARKS_CAP} — the oldest held
+ *  marks, then the oldest released ones; never `own`'s. */
+function pruneSeen(doc: CellDoc, own: string, now: number): void {
+  const seen = doc.seen ?? {};
+  const rel = doc.seenAt ?? {};
+  const held = doc.heldAt ?? {};
+  const drop = (t: string) => {
+    delete seen[t];
+    delete rel[t];
+    delete held[t];
+  };
+  for (const t of [...Object.keys(rel), ...Object.keys(held)]) {
+    if (!Object.hasOwn(seen, t)) drop(t);
+  }
+  for (const t of Object.keys(seen)) {
+    if (t === own) continue;
+    if (typeof rel[t] === "number") {
+      delete held[t];
+      if (now - rel[t]! > SEEN_MARK_TTL_MS) drop(t);
+    } else if (typeof held[t] === "number") {
+      delete rel[t];
+      if (now - held[t]! > HELD_MARK_TTL_MS) drop(t);
+    } else {
+      delete rel[t];
+      held[t] = now; // no time yet: it ages from here
+    }
+  }
+  const over = Object.keys(seen).length - SEEN_MARKS_CAP;
+  if (over > 0) {
+    const released = (t: string) => typeof rel[t] === "number" ? 1 : 0;
+    const time = (t: string) => rel[t] ?? held[t] ?? 0;
+    const order = Object.keys(seen)
+      .filter((t) => t !== own)
+      .sort((x, y) => released(x) - released(y) || time(x) - time(y));
+    for (const t of order.slice(0, over)) drop(t);
+    doc.capped = now; // a mark gone since then may have been dropped here
+  } else if (
+    typeof doc.capped !== "number" || now - doc.capped > HELD_MARK_TTL_MS
+  ) delete doc.capped; // every mark it may have dropped has aged out since
+  for (
+    const [k, m] of [["seen", seen], ["seenAt", rel], ["heldAt", held]] as const
+  ) {
+    if (Object.keys(m).length) doc[k] = m;
+    else delete doc[k];
+  }
+}
 
 /** One-time adoption of a queue written under the unscoped prefix by a build
  *  from before {@linkcode syncStoragePrefix} existed.
@@ -35,8 +137,9 @@ type CellDoc = {
  *  than the permanent, silent sharing it replaces, and it is announced rather
  *  than guessed at. Never duplicated: a scoped document already present wins
  *  and the legacy key is left untouched (write-then-remove, so a crash between
- *  the two leaves a stale copy, never two live queues). */
-function adoptLegacyQueue(prefix: string): void {
+ *  the two leaves a stale copy, never two live queues).
+ *  @internal also run by the IndexedDB queue (idb-storage.ts) */
+export function adoptLegacyQueue(prefix: string): void {
   if (prefix === SYNC_STORAGE_PREFIX) return; // unscoped: it IS the legacy one
   try {
     const cells: string[] = [];
@@ -72,11 +175,24 @@ function adoptLegacyQueue(prefix: string): void {
 
 /** Just enough shape for every storage call to run: a plain object whose
  *  `ops` is an array of objects. */
-function isCellDoc(v: unknown): v is CellDoc {
+export function isCellDoc(v: unknown): v is CellDoc {
   if (v === null || typeof v !== "object" || Array.isArray(v)) return false;
   const ops = (v as { ops?: unknown }).ops;
   return Array.isArray(ops) &&
     ops.every((o) => o !== null && typeof o === "object" && !Array.isArray(o));
+}
+
+/** `raw` as a cell document, or undefined: not one (unreadable, or another
+ *  kind of key).
+ *
+ *  @internal also used by idb-storage.ts. */
+export function docOf(raw: string | null): CellDoc | undefined {
+  try {
+    const d: unknown = JSON.parse(raw ?? "");
+    return isCellDoc(d) ? d : undefined;
+  } catch {
+    return undefined; // aio-ok: not a queue document — the caller decides
+  }
 }
 
 /** `mine` — a tab's copy of a cell document that localStorage refused, built
@@ -160,6 +276,19 @@ export function createLocalStorageOpStorage(
   const tab = Math.random().toString(36).slice(2, 10);
   let seq = 0;
   const mine = new Map<string, Map<string, [SyncOp, number]>>();
+  // Other tabs that hold an op of this tab's as their own too, each with the
+  // mark of its first write that listed it (`q`): the closed owner this tab
+  // put it back for, or a tab that put it back for this one. Such a tab, like
+  // this one, writes the op back until it takes it out on purpose — so a
+  // document carrying its mark at or past that write, without the op, proves
+  // the op left on purpose just as `seen[tab]` does. Without it, a twin that
+  // put an op back and then flushed it (confirmed, pruned) left a document
+  // with only this tab's older mark, and this tab sent the op again.
+  const holds = new Map<string, Map<string, number>>();
+  /** Did op `id` (this tab's `n`) leave `d`'s line on purpose? */
+  const left = (id: string, n: number, d: CellDoc): boolean =>
+    (d.seen?.[tab] ?? 0) >= n ||
+    [...(holds.get(id) ?? [])].some(([w, m]) => (d.seen?.[w] ?? 0) >= m);
   /** The ops the next write adds (see `CellDoc.q`). */
   let queued: string[] = [];
   const repair = (cell: string, doc: CellDoc): CellDoc => {
@@ -167,25 +296,62 @@ export function createLocalStorageOpStorage(
     if (!own?.size) return doc;
     const have = new Map(doc.ops.map((o) => [o.id, o]));
     let fix = false;
+    // This tab's own mark is GONE, and may have been pruned — this tab last
+    // wrote here longer ago than HELD_MARK_TTL_MS (it was away), or a cap
+    // eviction came after that write. Then an op of its own missing from the
+    // queue cannot be told from one a twin took out on purpose (refused,
+    // dropped — its app was told). It must not be sent, so it is not put
+    // back: it is dropped and reported (`takeExpired` → onDrop "expired").
+    // A mark that is merely missing — a twin wrote from a read older than
+    // this tab's first write here — is a loss, and repaired as before.
+    const mark = doc.seen?.[tab];
+    const last = lastWrite.get(cell);
+    const pruned = mark === undefined && last !== undefined &&
+      (Date.now() - last > HELD_MARK_TTL_MS ||
+        (typeof doc.capped === "number" && doc.capped >= last));
+    const gone: SyncOp[] = [];
     for (const [id, [o, n]] of own) {
       const d = have.get(id);
       // A stale write can also take back this tab's confirm.
       if (d) o.confirmed && !d.confirmed && (fix = d.confirmed = true);
-      else if (n <= (doc.seen?.[tab] ?? 0)) own.delete(id);
-      else {
+      else if (left(id, n, doc)) {
+        own.delete(id);
+        holds.delete(id);
+      } else if (pruned) {
+        own.delete(id);
+        dropped.add(id);
+        if (!o.confirmed) gone.push(o);
+      } else {
         doc.ops.push(o);
         queued.push(id);
         fix = true;
       }
     }
+    if (gone.length) {
+      expired.push(...gone);
+      log.warn(
+        "sync",
+        `${cell}: ${gone.length} change(s) of this tab left the queue while ` +
+          `its record was pruned — maybe on purpose, so dropped, not re-sent ` +
+          `(${gone.map((o) => `${o.cell}:${o.action}`).join(", ")}).`,
+      );
+    }
     if (fix) write(cell, doc);
     return doc;
   };
+  /** This tab's last write of each cell's document (its mark's time). */
+  const lastWrite = new Map<string, number>();
+  /** Ops `repair` dropped as expired, until `takeExpired` drains them. */
+  let expired: SyncOp[] = [];
   /** Remove the ops `keep` rejects. */
   const remove = (cell: string, keep: (o: SyncOp) => boolean): void => {
     const doc = read(cell);
     doc.ops = doc.ops.filter((o) =>
-      keep(o) || (mine.get(cell)?.delete(o.id), dropped.add(o.id), false)
+      keep(o) ||
+      (mine.get(cell)?.delete(o.id),
+        dropped.add(o.id),
+        holds.delete(o.id),
+        false)
     );
     // Only needed while a write from before this one can still be heard —
     // a moment; the cap keeps a long session's list small.
@@ -197,19 +363,50 @@ export function createLocalStorageOpStorage(
   };
   /** What this tab took out of the queue on purpose (see the listener). */
   const dropped = new Set<string>();
-  const docOf = (raw: string | null): CellDoc | undefined => {
-    try {
-      const d: unknown = JSON.parse(raw ?? "");
-      return isCellDoc(d) ? d : undefined;
-    } catch {
-      return undefined; // aio-ok: not a queue document — nothing to restore
-    }
-  };
-  globalThis.addEventListener?.("storage", (e) => {
+  const onStorage = (e: Event) => {
     const { key: k, newValue } = e as StorageEvent;
     // Only this queue's keys: another app's queue on this origin is not ours.
     if (!k?.startsWith(`${prefix}:`)) return;
     const cell = k.slice(prefix.length + 1);
+    const theirs = docOf(newValue);
+    // A write that lists an op of this tab's as its own (`q`): its writer
+    // holds it too, from that write on (`holds`).
+    //
+    // A write whose line held an op of this tab's and holds it no more
+    // (`left`): the op left on purpose (pruned, confirmed, refused). A stale
+    // write (from a read older than the op) may have overwritten that write
+    // already, and this tab put the op back from it as lost — the queue looks
+    // the same. Take it out again, before the read below would repair it.
+    if (theirs) {
+      const own = mine.get(cell);
+      const w = theirs.by;
+      const m = w === undefined ? undefined : theirs.seen?.[w];
+      for (const id of m ? theirs.q ?? [] : []) {
+        if (!own?.has(id)) continue;
+        const h = holds.get(id) ?? new Map<string, number>();
+        if ((h.get(w!) ?? Infinity) > m!) holds.set(id, h.set(w!, m!));
+      }
+      if (holds.size > 1024) {
+        for (const id of holds.keys()) {
+          if (![...mine.values()].some((c) => c.has(id))) holds.delete(id);
+        }
+      }
+      const has = new Set(theirs.ops.map((o) => o.id));
+      const gone = new Set<string>();
+      for (const [id, [, n]] of own ?? []) {
+        if (!has.has(id) && left(id, n, theirs)) gone.add(id);
+      }
+      if (gone.size) {
+        for (const id of gone) {
+          own!.delete(id); // before `read` repairs it
+          holds.delete(id);
+          dropped.add(id);
+        }
+        if (read(cell).ops.some((o) => gone.has(o.id))) {
+          remove(cell, (o) => !gone.has(o.id));
+        }
+      }
+    }
     if (mine.has(cell)) read(cell);
     // Another tab's write that added ops, heard after a stale write (built on
     // a read from before it) took them out again. Their owner puts them back
@@ -220,24 +417,72 @@ export function createLocalStorageOpStorage(
     // it lost first), nor for an op this tab took out itself. What this tab
     // puts back is its own to keep from then on, and its write names it: a
     // third tab's stale write can take it out again.
-    const theirs = docOf(newValue);
+    //
+    // Nor for a write heard later than SEEN_MARK_TTL_MS (a tab frozen in the
+    // background, resumed): the mark that says its ops left on purpose may
+    // be pruned by now, and a refused call would come back.
     const t = theirs?.by;
     const n = t && theirs!.seen?.[t];
     if (!n || !theirs!.q?.length || mirror.has(cell)) return;
+    // Dated only by its own writer: an older build's rewrite carries the
+    // last new-build `at` over, and is as fresh as any other write.
+    if (
+      theirs!.atBy === t && typeof theirs!.at === "number" &&
+      Date.now() - theirs!.at > SEEN_MARK_TTL_MS
+    ) return;
     const doc = read(cell);
+    const hold = (o: SyncOp) => {
+      if (!mine.has(cell)) mine.set(cell, new Map());
+      mine.get(cell)!.set(o.id, [{ ...o }, ++seq]);
+      holds.set(o.id, new Map([[t!, n]]));
+    };
+    // The ops it queued that the queue still holds are this tab's to keep
+    // too, from now on: their tab may close at any moment, and a stale write
+    // that comes after every live tab heard this one would otherwise drop
+    // them for good — nobody left to put them back (twin-tab chaos seed
+    // 193354783; tests/sync/twin-tab-heard-owner-gone.test.ts). They leave on
+    // the same proof as a put-back's: their writer's mark (`holds`).
+    for (const o of doc.ops) {
+      if (
+        theirs!.q.includes(o.id) && !mine.get(cell)?.has(o.id) &&
+        !dropped.has(o.id)
+      ) hold(o);
+    }
     if (doc.by === t || (doc.seen?.[t] ?? 0) >= n) return;
+    // Its writer's mark is gone and a cap eviction came after that write (or
+    // the write's time is unknown): the mark may have been PRUNED with its
+    // ops taken out on purpose, not lost — the side that never sends what an
+    // app was told is gone is to leave them out. Said, not silent.
     const have = new Set(doc.ops.map((o) => o.id));
+    const when = theirs!.atBy === t && typeof theirs!.at === "number"
+      ? theirs!.at
+      : -Infinity;
+    if (
+      !Object.hasOwn(doc.seen ?? {}, t!) && typeof doc.capped === "number" &&
+      doc.capped >= when
+    ) {
+      const missing = theirs!.q.filter((id) => !have.has(id));
+      if (missing.length) {
+        log.warn(
+          "sync",
+          `${cell}: not restoring ${missing.length} change(s) of a tab whose ` +
+            `record was crowded out — maybe taken out on purpose ` +
+            `(${missing.join(", ")}).`,
+        );
+      }
+      return;
+    }
     for (const o of theirs!.ops) {
       if (!theirs!.q.includes(o.id) || have.has(o.id) || dropped.has(o.id)) {
         continue;
       }
-      if (!mine.has(cell)) mine.set(cell, new Map());
-      mine.get(cell)!.set(o.id, [{ ...o }, ++seq]);
+      hold(o);
       doc.ops.push(o);
       queued.push(o.id);
     }
     if (queued.length) write(cell, doc);
-  });
+  };
+  globalThis.addEventListener?.("storage", onStorage);
   // One-time sweep of `<key>.corrupt.corrupt…` chains left by the old
   // confirmOp key-scan (see the note on `confirmOp`): only that scan ever
   // wrote a SECOND `.corrupt` suffix, growing one key per ack until quota, so
@@ -360,8 +605,33 @@ export function createLocalStorageOpStorage(
   const storeHealth = degraded("sync:offline-queue");
   const writeFailed = new Set<string>();
   const write = (cell: string, doc: CellDoc): void => {
-    if (mine.get(cell)?.size) (doc.seen ??= {})[tab] = seq;
-    else delete doc.seen?.[tab];
+    const now = Date.now();
+    // Stamped while this tab has ops of its own here (held) AND after the
+    // last one left (released), each time with the time it was written (see
+    // SEEN_MARK_TTL_MS, HELD_MARK_TTL_MS).
+    const own = mine.get(cell);
+    if (own) {
+      (doc.seen ??= {})[tab] = seq;
+      const [on, off] = own.size ? ["heldAt", "seenAt"] as const : [
+        "seenAt",
+        "heldAt",
+      ] as const;
+      (doc[on] ??= {})[tab] = now;
+      delete doc[off]?.[tab];
+      lastWrite.set(cell, now);
+    }
+    // The tab that wrote last was alive then. An older build does not time
+    // its own mark (`atBy` is not it), so its time is refreshed here — else a
+    // tab of it still at work would age out from when it was first seen.
+    const prev = doc.by;
+    if (
+      prev !== undefined && prev !== tab && doc.atBy !== prev &&
+      Object.hasOwn(doc.seen ?? {}, prev) &&
+      typeof doc.seenAt?.[prev] !== "number"
+    ) (doc.heldAt ??= {})[prev] = now;
+    pruneSeen(doc, tab, now);
+    doc.at = now;
+    doc.atBy = tab;
     doc.by = tab;
     doc.q = queued.length ? queued : undefined;
     queued = [];
@@ -398,6 +668,8 @@ export function createLocalStorageOpStorage(
     loadOps: (cell) => Promise.resolve(read(cell).ops),
     saveOp: (op) => {
       const doc = read(op.cell);
+      // Saved twice (twin tabs re-making one op): once is the queue.
+      if (doc.ops.some((o) => o.id === op.id)) return Promise.resolve();
       doc.ops.push(op);
       if (!mine.has(op.cell)) mine.set(op.cell, new Map());
       mine.get(op.cell)!.set(op.id, [{ ...op }, ++seq]);
@@ -442,10 +714,17 @@ export function createLocalStorageOpStorage(
       write(cell, doc);
       return Promise.resolve();
     },
+    dispose: () => globalThis.removeEventListener?.("storage", onStorage),
+    takeExpired: () => {
+      const out = expired;
+      expired = [];
+      return out;
+    },
     clear: (cell) => {
       mine.delete(cell);
       mirror.delete(cell);
       lastRaw.delete(cell);
+      lastWrite.delete(cell);
       try {
         localStorage.removeItem(key(cell));
       } catch {

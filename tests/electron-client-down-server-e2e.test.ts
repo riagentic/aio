@@ -25,15 +25,14 @@ import { freePort } from "../src/testing/server-test.ts";
 import { testDisplayEnv } from "../src/testing/test-display.ts";
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
 import { accountEnv } from "./e2e-app-harness.ts";
-
-const ELECTRON_BIN = "node_modules/.bin/electron";
+import { ELECTRON_BIN, ELECTRON_MISSING } from "./electron-test-runtime.ts";
 
 function shouldSkip(): string | null {
   if (Deno.build.os !== "linux") return "linux (nested X display)";
   try {
     Deno.statSync(ELECTRON_BIN);
   } catch {
-    return "Electron not installed — run: deno task install:electron";
+    return ELECTRON_MISSING;
   }
   if (!Deno.env.get("DISPLAY") && !Deno.env.get("WAYLAND_DISPLAY")) {
     return "no display (set DISPLAY or WAYLAND_DISPLAY)";

@@ -12,7 +12,9 @@ import {
   RAW_TEXT_ELEMENTS,
   rawTextContent,
   resolveClassName as _resolveClassName,
+  ssrChildScope,
   ssrCloseSelect,
+  ssrInNoscript,
   ssrOpenSelect,
   ssrOptionProps,
   styleValue as _styleValue,
@@ -64,6 +66,7 @@ import {
   Suspense,
 } from "./vdom-types.ts";
 import { _notANode } from "./vdom-create.ts";
+import { _componentName } from "./hook-error.ts";
 import { _sigText } from "./vdom-helpers.ts";
 
 // The SSR start hook that used to live here is gone. It existed to RESET the
@@ -298,11 +301,46 @@ export function _exitSsr(): void {
  *  the value its nearest Provider was given. Null means none. */
 export type SsrContexts = ReadonlyMap<symbol, unknown> | null;
 
+/** The hook slots of one server component call, kept across its passes so
+ *  state set during render survives the re-run, as on the client: `refs` /
+ *  `refIndex` are what a client collector holds, `ask` says the body set its
+ *  own state, `undo` takes back what a discarded pass recorded. */
+export interface SsrHooks {
+  refs: { current: unknown }[];
+  refIndex: number;
+  ask: boolean;
+  undo: (() => void)[];
+  /** Never set: a server call has no instance to name (a client collector's
+   *  field, read by the shared hook code). */
+  _component?: undefined;
+}
+
 /** The component call in progress: what it can see, and what it provided. */
 let _ssrCall: {
   visible: SsrContexts;
   provided: Map<symbol, unknown> | null;
+  hooks: SsrHooks | null;
 } | null = null;
+
+/** @internal The hook slots of the server component call in progress, or
+ *  null (none in progress, or a fallback call, which has no slots). */
+export function _ssrHooks(): SsrHooks | null {
+  return _ssrCall?.hooks ?? null;
+}
+
+/** React's bound on a body that sets its own state while rendering — shared
+ *  by the client re-run (renderer-rerender.ts) and the server's. */
+export const RERUN_LIMIT = 25;
+
+/** @internal The error both renderers throw past {@linkcode RERUN_LIMIT}. */
+export function _tooManyRerenders(component: string | undefined): Error {
+  // React stops at the same bound with the same words.
+  return new Error(
+    `[aio] <${component}> set its own state during render ` +
+      `${RERUN_LIMIT} times: too many re-renders. A setState in a ` +
+      `component body must be conditional.`,
+  );
+}
 
 /** No Provider above — distinct from a Provider whose value is `undefined`. */
 export const _SSR_NO_CONTEXT: unique symbol = Symbol("aio.ssrNoContext");
@@ -362,9 +400,14 @@ export function _ssrRouteNow(): SsrRoute | null {
 export function _ssrScoped<T>(
   visible: SsrContexts,
   fn: () => T,
+  hooks: SsrHooks | null = null,
 ): { out: T; scope: SsrContexts } {
   const prev = _ssrCall;
-  const call = { visible, provided: null as Map<symbol, unknown> | null };
+  const call = {
+    visible,
+    provided: null as Map<symbol, unknown> | null,
+    hooks,
+  };
   _ssrCall = call;
   // …and say WHICH render is executing, for the same synchronous span. The
   // hooks (`useId`, `useHead`) run in a component body and nowhere else, so
@@ -391,13 +434,29 @@ export function _ssrComponent(
   vnode: VNode,
   visible: SsrContexts,
 ): { out: VNode | string | number | null; scope: SsrContexts } {
-  return _ssrScoped(visible, () =>
-    (vnode.tag as ComponentFn)({
-      ...vnode.props,
-      children: vnode.children.length > 0
-        ? vnode.children
-        : (vnode.props.children ?? vnode.children),
-    }));
+  const props = {
+    ...vnode.props,
+    children: vnode.children.length > 0
+      ? vnode.children
+      : (vnode.props.children ?? vnode.children),
+  };
+  // A body that set its own state during render runs again before its output
+  // is written — the client's rule (renderer-rerender.ts `_rerunPass`), with
+  // the same bound, so the server's markup is the client's first commit.
+  const hooks: SsrHooks = { refs: [], refIndex: 0, ask: false, undo: [] };
+  for (let n = 0;; n++) {
+    const r = _ssrScoped(
+      visible,
+      () => (vnode.tag as ComponentFn)(props),
+      hooks,
+    );
+    if (!hooks.ask) return r;
+    if (n === RERUN_LIMIT) throw _tooManyRerenders(_componentName(vnode.tag));
+    hooks.ask = false;
+    hooks.refIndex = 0;
+    for (const u of hooks.undo.reverse()) u();
+    hooks.undo = [];
+  }
 }
 
 /** Request state a server render SNAPSHOTS when it starts, by id.
@@ -922,6 +981,7 @@ function _rts(
   // Raw html owns the content (see _hasRawHtml); the children are not emitted.
   const areaText = _ssrTextareaText(vnode);
   const inSelect = ssrOpenSelect(render, tag, ownValue);
+  scope = ssrChildScope(scope, tag); // see rawTextContent
   const start = html.length;
   try {
     if (_hasRawHtml(vnode.props)) {
@@ -941,7 +1001,7 @@ function _rts(
           text += dropSlotMarkers(_rts(child, inner, scope));
         }
       }
-      html += rawTextContent(tag, text, isDevMode());
+      html += rawTextContent(tag, text, isDevMode(), ssrInNoscript(scope));
     } else {
       const inner: SsrNodes = { n: 0 };
       const text = TEXT_CONTENT_ELEMENTS.has(tag);

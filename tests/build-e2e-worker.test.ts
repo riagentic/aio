@@ -24,7 +24,6 @@ import {
   kill,
   makeApp,
   placedBinary,
-  REPO_ROOT,
   waitForHttp,
 } from "./e2e-app-harness.ts";
 import { browserOsFlags, findBrowser } from "./e2e-harness.ts";
@@ -41,6 +40,7 @@ import { stopChild } from "./stop-child.ts";
 import { fixtureNodeModules } from "./symlink-helper.ts";
 import { WORKER_ANSWERS, writeWorkerApp } from "./worker-app-fixture.ts";
 import { browserHomeEnv, dropBrowserProfile } from "../src/testing/chromium.ts";
+import { ELECTRON_BIN } from "./electron-test-runtime.ts";
 
 const GATE = Deno.env.get("AIO_BUILD_E2E") === "1";
 const ELECTRON = GATE && Deno.env.get("AIO_BUILD_ELECTRON") === "1";
@@ -334,10 +334,7 @@ Deno.test({
           ["run", "-A", "src/app.ts", "--client=electron"],
           dir,
           {
-            ELECTRON_PATH: join(
-              REPO_ROOT,
-              "node_modules/electron/dist/electron",
-            ),
+            ELECTRON_PATH: ELECTRON_BIN,
           },
         ),
         WORKER_ANSWERS,

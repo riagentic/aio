@@ -54,6 +54,53 @@ Deno.test("tests: every port constant comes from freePort()", async () => {
   );
 });
 
+/** Constants holding a literal port number that a `port:` option or a
+ *  loopback URL then uses — whatever the constant is named. The PORT-named
+ *  scan above missed `const P = 19900` (`port: P + 1` … `P + 10`) in
+ *  tests/app-modes.test.ts. */
+export function literalPortConsts(src: string): string[] {
+  const out: string[] = [];
+  const lit = /^\s*const\s+([A-Za-z_]\w*)\s*=\s*(\d{4,5})\s*;/gm;
+  for (const m of src.matchAll(lit)) {
+    const [line, name, n] = m as unknown as [string, string, string];
+    if (+n < 1024 || +n > 65535) continue;
+    const used = new RegExp(
+      String
+        .raw`\bport:\s*${name}\b|127\.0\.0\.1:\$\{${name}\b|localhost:\$\{${name}\b`,
+    );
+    if (used.test(src)) out.push(line.trim());
+  }
+  return out;
+}
+
+Deno.test("literalPortConsts: a literal of any name used as a port is found", () => {
+  assertEquals(
+    literalPortConsts(
+      "const P = 19900;\nawait run({ port: P + 1 });\nfetch(`http://127.0.0.1:${P + 1}`);",
+    ),
+    ["const P = 19900;"],
+  );
+  assertEquals(
+    literalPortConsts("const LIMIT = 50000;\nrun({ max: LIMIT });"),
+    [],
+  );
+});
+
+Deno.test("tests: no literal port constant of any name feeds a bind", async () => {
+  const offenders: string[] = [];
+  for await (const path of testFiles("tests")) {
+    if (path === "tests/test-ports-are-free.test.ts") continue;
+    for (const c of literalPortConsts(await Deno.readTextFile(path))) {
+      offenders.push(`${path}: ${c}`);
+    }
+  }
+  assertEquals(
+    offenders,
+    [],
+    "a literal test port collides sooner or later — use freePort()",
+  );
+});
+
 // Same class of problem, one directory up: an app that persists writes to
 // `~/.<appId>` by default (docs/specs/2026-07-26-data-dir-and-updates.md), and a
 // test that spawns a real app process inherits that default. One suite run left

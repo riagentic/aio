@@ -5,7 +5,7 @@
 import { minifyDeclared, runCompile } from "./minify-server.ts";
 import { reportEmbedded, warnBuildToolsIn } from "./artifact-audit.ts";
 import { artifactName } from "./platforms.ts";
-import { join } from "@std/path";
+import { join, relative } from "@std/path";
 import {
   _compileArgv,
   assetIncludes,
@@ -151,9 +151,9 @@ export async function buildCli(cfg: BuildConfig): Promise<void> {
   // `compiled()` below says which of the two this run is.
   console.log(
     `compiling ${cliEntry} → ${
-      cliTarget.startsWith(root + "/")
-        ? cliTarget.slice(root.length + 1)
-        : cliTarget
+      relative(root, cliTarget).startsWith("..")
+        ? cliTarget
+        : relative(root, cliTarget)
     }${cfg.targetTriple ? ` (${cfg.platform}, ${cfg.targetTriple})` : ""}`,
   );
 

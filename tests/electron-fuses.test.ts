@@ -16,6 +16,7 @@ import { parseCacheName } from "../src/build/electron-cache.ts";
 import { testDisplayEnv } from "../src/testing/test-display.ts";
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
 import { permissiveUmask } from "./permissive-umask.ts";
+import { ELECTRON_DIST } from "./electron-test-runtime.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -99,7 +100,7 @@ Deno.test("fuses: am prune knows a -fused runtime as the same Electron", () => {
   });
 });
 
-const DIST = "node_modules/electron/dist";
+const DIST = ELECTRON_DIST;
 
 function realSkip(): string | null {
   if (!Deno.env.get("ELECTRON_E2E")) return "set ELECTRON_E2E=1 to run";

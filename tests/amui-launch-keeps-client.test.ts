@@ -52,7 +52,8 @@ async function fixture(sandbox: string, declared?: string) {
     `${dir}/app.ts`,
     `await Deno.writeTextFile(new URL("./args.json", import.meta.url), JSON.stringify(Deno.args));\n`,
   );
-  return dir;
+  // amui lists a project under its physical path — the OS's spelling.
+  return Deno.realPathSync(dir);
 }
 
 async function withEnv(sandbox: string, dir: string, fn: () => Promise<void>) {

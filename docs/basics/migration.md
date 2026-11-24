@@ -20,9 +20,10 @@ generates a correct `deno.json`. See [quickstart.md](quickstart.md).
 **Option B: Vendored** -- `git clone https://github.com/riagentic/aio dep/aio`,
 then map `"aio": "./dep/aio/mod.ts"` (plus `immer`, `@std/path`).
 
-**Option C: JSR** -- `deno add jsr:@riagentic/aio@1.0.0-beta` (an exact version,
-never a `^` range: prerelease names sort lexically, so a range resolves to an
-old one — see [quickstart](quickstart.md#installing-am-without-curl--sh)).
+**Option C: JSR** -- `deno add jsr:@riagentic/aio@1.0.28` (an exact version,
+never a `^` range: through the alphas, prerelease names sorted lexically and a
+range resolved to an old one — see
+[quickstart](quickstart.md#installing-am-without-curl--sh)).
 
 ## Step 2: Update deno.json
 
@@ -34,16 +35,16 @@ old one — see [quickstart](quickstart.md#installing-am-without-curl--sh)).
     "jsxImportSource": "aio"
   },
   "imports": {
-    "aio": "jsr:@riagentic/aio@^1.0.0-alpha",
-    "aio/air": "jsr:@riagentic/aio@^1.0.0-alpha/air",
-    "aio/jsx-runtime": "jsr:@riagentic/aio@^1.0.0-alpha/jsx-runtime",
+    "aio": "jsr:@riagentic/aio@1.0.28",
+    "aio/air": "jsr:@riagentic/aio@1.0.28/air",
+    "aio/jsx-runtime": "jsr:@riagentic/aio@1.0.28/jsx-runtime",
     "esbuild": "npm:esbuild@^0.25"
   },
   "tasks": {
     "dev": "deno run -A src/app.ts",
-    "am": "deno run -A jsr:@riagentic/aio@^1.0.0-alpha/am",
+    "am": "deno run -A jsr:@riagentic/aio@1.0.28/am",
     "test": "deno test -A tests/",
-    "build": "deno run -A jsr:@riagentic/aio@^1.0.0-alpha/build-all --build-spec=jsr:@riagentic/aio@^1.0.0-alpha/build"
+    "build": "deno run -A jsr:@riagentic/aio@1.0.28/build-all --build-spec=jsr:@riagentic/aio@1.0.28/build"
   }
 }
 ```

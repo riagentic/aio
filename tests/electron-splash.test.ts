@@ -26,6 +26,7 @@ import { pngFromRgba } from "../src/build/app-icon.ts";
 import { testDisplayEnv } from "../src/testing/test-display.ts";
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
 import { accountEnv } from "./e2e-app-harness.ts";
+import { ELECTRON_BIN as CACHE_ELECTRON } from "./electron-test-runtime.ts";
 
 const png = await pngFromRgba(new Uint8Array(640 * 360 * 4).fill(40), 640, 360);
 const spec = (extra: Record<string, unknown> = {}): SplashSpec => {
@@ -285,7 +286,7 @@ Deno.test("electron splash: the session opens the helper only for a download, an
 // ── Real Electron on the nested display (ELECTRON_E2E=1) ─────────────────
 
 const ELECTRON_BIN = Deno.env.get("AIO_TEST_ELECTRON") ??
-  "node_modules/.bin/electron";
+  CACHE_ELECTRON;
 const e2eSkip = () => {
   try {
     Deno.statSync(ELECTRON_BIN);
@@ -319,8 +320,11 @@ app.whenReady().then(() => {
 ${tmplSplash(e.splash)}
   const win = new BrowserWindow({ show: false, ...b });
 ${tmplShowWhenPainted()}
-  win.loadURL('data:text/html,<p>app</p>');
-  setTimeout(() => app.exit(0), 3500);
+  // A real app's window waits for its server; an instant data: page races
+  // the splash's own first paint, and a splash that loses that race rightly
+  // steps aside ("closed (ready)" — tests/splash.test.ts pins that branch).
+  setTimeout(() => win.loadURL('data:text/html,<p>app</p>'), 1000);
+  setTimeout(() => app.exit(0), 4500);
 });
 `;
       await Deno.writeTextFile(join(dir, "main.cjs"), main);

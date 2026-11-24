@@ -1233,6 +1233,8 @@ Deno.test("build-e2e: the electron target is wired to AppImage packaging", async
     join(import.meta.dirname ?? ".", "..", "src", "build", "build-electron.ts"),
   );
   assertStringIncludes(src, "ensureAppimagetool");
+  // The pinned runtime, never the rolling one appimagetool would fetch.
+  assertStringIncludes(src, "ensureAppimageRuntime(");
   assertStringIncludes(src, "runAppimagetool(");
 });
 

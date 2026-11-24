@@ -15,6 +15,7 @@ import { tmplCrashGuard } from "../src/electron/electron-shared.ts";
 import { testDisplayEnv } from "../src/testing/test-display.ts";
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
 import { accountEnv } from "./e2e-app-harness.ts";
+import { ELECTRON_BIN } from "./electron-test-runtime.ts";
 
 type Handler = (...a: unknown[]) => unknown;
 
@@ -111,7 +112,6 @@ Deno.test("unload veto, confirmUnload: Leave closes, Stay keeps the page — nat
 
 // ── Real Electron (ELECTRON_E2E=1, nested display only) ───────────────────
 
-const ELECTRON_BIN = "node_modules/.bin/electron";
 function e2eSkip(): boolean {
   try {
     Deno.statSync(ELECTRON_BIN);

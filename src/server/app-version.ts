@@ -808,6 +808,11 @@ async function projectTreeHash(
         const abs = join(dir, e.name);
         const rel = relative(root, abs).replaceAll("\\", "/");
         if (excluded(rel, excludes, isOutput)) continue;
+        // A `deno.lock` is the toolchain's here, as an UNTRACKED one is in a
+        // repository (readTreeFacts): the first `deno task build` writes it,
+        // so counting it gave a project's first build one version and every
+        // identical build after it another.
+        if (e.isFile && e.name === "deno.lock") continue;
         if (e.isDirectory) {
           await walk(
             abs,

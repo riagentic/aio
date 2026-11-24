@@ -323,15 +323,15 @@ rather than a variable.
 
 | Bundle                                                      | gzip      | brotli |
 | ----------------------------------------------------------- | --------- | ------ |
-| aio: render a component                                     | 85 KB     | 74 KB  |
-| aio: + one cell (the counter app)                           | 84 KB     | 73 KB  |
+| aio: render a component                                     | 88 KB     | 76 KB  |
+| aio: + one cell (the counter app)                           | 91 KB     | 79 KB  |
 | React + Redux Toolkit + Router + a WS client + a sync layer | ~75-90 KB | —      |
 
 ### Verdict: ⚠️ Bigger than a view layer, smaller than the stack it replaces
 
 If you want a renderer, AIR is the wrong size — Solid is 8x smaller and does
 that job. If you want state that is persisted, synced, offline-queued and
-reactive in the browser without assembling five libraries, 84 KB gzipped is the
+reactive in the browser without assembling five libraries, 88 KB gzipped is the
 whole thing. Judge it against the second list, not the first.
 
 Since alpha72 the server compresses and revalidates, so the counter app is 84 KB
@@ -438,7 +438,7 @@ React implementation.
 | Routing                          | ✅    | Built-in, server-integrated                                  |
 | SSR — hydration cost             | ❌    | Full hydration (Qwik has resumability)                       |
 | SSR — mismatch safety            | ✅    | Safe fallback vs React's patch-in-place                      |
-| Bundle size                      | ⚠️    | 84 KB gzipped — the whole client, not a view layer (see §14) |
+| Bundle size                      | ⚠️    | 88 KB gzipped — the whole client, not a view layer (see §14) |
 | React compat layer               | ✅    | Full coverage incl. useId, onChange compat                   |
 | Batteries included               | ✅    | Forms, animation, virtual list, async data                   |
 | Concurrent rendering             | ❌    | No priority scheduling                                       |

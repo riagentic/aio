@@ -119,37 +119,40 @@ match documented behavior are patch — even when someone depended on the bug.
 
 **The surface is frozen as of alpha77 (decision 2026-09-04).** An app that
 compiles and runs against v1.0.0-alpha76 compiles and runs against every later
-alpha, every beta, and 1.0.0. Not "with one or two exceptions", not "unless
-quality demands it" — none.
+alpha, every beta, the final release 1.0.28, and every 1.0.x maintenance release
+after it. Not "with one or two exceptions", not "unless quality demands it" —
+none.
 
-| Phase      | May break                                                        | Gate                                           |
-| ---------- | ---------------------------------------------------------------- | ---------------------------------------------- |
-| alpha ≤ 76 | (history)                                                        | the seven retirements in alpha76 were the last |
-| alpha ≥ 77 | —                                                                | `check:api`: additive only, no approval path   |
-| beta line  | —                                                                | same                                           |
-| stable     | —                                                                | exit criteria in todo.md (field reports, soak) |
-| 1.x        | additive only (1.1.0) / fixes only (1.0.1)                       | api:check + this policy                        |
-| 2.0.0+     | breaking allowed, with upgrade guide + deprecation cycle honored | docs/upgrade/ guide mandatory                  |
+| Phase      | May break                                                    | Gate                                           |
+| ---------- | ------------------------------------------------------------ | ---------------------------------------------- |
+| alpha ≤ 76 | (history)                                                    | the seven retirements in alpha76 were the last |
+| alpha ≥ 77 | —                                                            | `check:api`: additive only, no approval path   |
+| beta line  | —                                                            | same                                           |
+| 1.0.28     | —                                                            | the final release; the beta line ends here     |
+| 1.0.29+    | fixes only (1.0.N) — maintenance, see [support](support.md)  | `check:api` + this policy                      |
+| 2.0.0+     | none in this repository — a break is design input for aio-rs | [support](support.md)                          |
 
 ### Version names
 
-From `1.0.0-beta` on, a release is `MAJOR.MINOR.PATCH-beta` — the word, with
-**no digit after it**. The alphas were `1.0.0-alphaNN`, and that spelling has a
-cliff the alphas got away with only because `am` carries its own parser: SemVer
-compares `beta10` and `beta2` as ASCII, so JSR, `deno`, and `sort -V` all put
-the tenth beta below the second. The patch number is the counter instead, and it
-means what it means everywhere else:
+A release is a plain `1.0.N` — no suffix. The beta line ended at **1.0.28**, the
+final release; the 1.0.x line continues as maintenance patches (`1.0.29`,
+`1.0.30`, …), fixes and platform upkeep only ([support](support.md)).
 
-- a fix round bumps PATCH: `1.0.0-beta` → `1.0.1-beta` → `1.0.2-beta` →
-  `1.0.3-beta`;
-- a feature bumps MINOR: `1.1.0-beta`;
-- an rc is the same triple with `-rc`: `1.1.0-rc`;
-- the first stable is the same triple with the suffix dropped: `1.1.0`.
+The names before it, which tags and upgrade guides still carry:
 
-`1.0.0` itself is never cut — the alphas and `1.0.0-beta` already sit under it,
-and every `1.0.N-beta` sorts above it. The suffix is a **maturity** flag
-(unproven surfaces, listed in todo.md), not a stability one: the frozen surface
-holds through every beta exactly as it holds after.
+- the alphas were `1.0.0-alphaNN`. That spelling has a cliff the alphas got away
+  with only because `am` carries its own parser: SemVer compares `alpha10` and
+  `alpha2` as ASCII, so JSR, `deno`, and `sort -V` put the tenth below the
+  second;
+- the betas were `MAJOR.MINOR.PATCH-beta` — the word, with **no digit after it**
+  — and a fix round bumped PATCH: `1.0.0-beta` → `1.0.1-beta` → … →
+  `1.0.27-beta`;
+- `1.0.28` is the same kind of triple with the suffix dropped. `1.0.0` itself
+  was never cut: the alphas and every `1.0.N-beta` sort between it and `1.0.28`.
+
+The suffix was a **maturity** flag (unproven surfaces, listed in todo.md), not a
+stability one: the frozen surface held through every beta exactly as it holds
+after.
 
 This supersedes the earlier "beta is a quality statement, not a stability
 freeze" position (2026-08-07), which budgeted one or two isolated breaks across
@@ -186,7 +189,9 @@ names the symbol and why.
 
 ## Experimental surface
 
-There is none. Every exported symbol — including the `aio/state-core` entry, the
-`aio/sync` engine internals, and `useTimeTravel` — is tested and covered by this
-policy. (Historic `@experimental` tags graduated by test coverage, never by
-silent stabilization.)
+One API: the Peer API (`peer`, `Peer*`, `emitChunk`, `ResolvePeerFn`) is tagged
+`@experimental` and stays so through maintenance ([support](support.md)). Every
+other exported symbol — including the `aio/state-core` entry, the `aio/sync`
+engine internals, and `useTimeTravel` — is tested and covered by this policy.
+(Older `@experimental` tags graduated by test coverage, never by silent
+stabilization.)

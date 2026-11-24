@@ -260,6 +260,26 @@ export function startCellWorkerHost(cell: CellDef): Promise<never> {
       stack: r instanceof Error ? r.stack : undefined,
     });
   });
+  // A thread that ends ITSELF — `Deno.exit()` or `self.close()` in app code —
+  // raises no `onerror`: the owner went on posting calls into a dead thread
+  // and every caller, this one included, waited forever with not a line in
+  // any log. Both doors are wrapped to say so first (the message is queued
+  // before the thread ends, so it arrives); the owner treats it as a crash.
+  // This host's own close uses `realClose`, never the wrapper.
+  /** The calls running here, by `call.id` → action type. */
+  const running = new Map<number, string>();
+  const realExit = Deno.exit;
+  const realClose = globalThis.close;
+  const exiting = (how: string) =>
+    post({ t: "exited", how, methods: [...new Set(running.values())] });
+  Deno.exit = ((code?: number) => {
+    exiting(`Deno.exit(${code ?? ""})`);
+    return realExit(code);
+  }) as typeof Deno.exit;
+  globalThis.close = () => {
+    exiting("self.close()");
+    realClose.call(globalThis);
+  };
   /** Has the authoritative slice arrived? Until it does, this isolate holds
    *  its DEFAULTS, and anything it commits is not a change to ship home.
    *
@@ -567,9 +587,36 @@ export function startCellWorkerHost(cell: CellDef): Promise<never> {
       });
       // After onDestroy (which may itself dispose): the watchers, sockets and
       // subprocesses this thread opened die with it, not silently outlive it.
-      ownWorker.disposeAll();
+      // Awaited: `closed` is the host's signal that this thread is done, and
+      // `self.close()` ends it — an async disposer still running was cut off.
+      // Within this close's own budget, so the ack still beats the host's
+      // WORKER_CLOSE_DEADLINE_MS (past it the host reports a thread stuck in
+      // synchronous code, which an awaited disposer is not).
+      let ownTimer: ReturnType<typeof setTimeout> | undefined;
+      const owned = ownWorker.active();
+      const budget = Math.max(50, deadline - Date.now());
+      const cut = await Promise.race([
+        ownWorker.disposeAll().then(() => false),
+        // aiol-ok: the close's deadline — a bare timer bounding teardown.
+        new Promise<boolean>((r) =>
+          ownTimer = setTimeout(() => r(true), budget)
+        ),
+      ]);
+      if (ownTimer !== undefined) clearTimeout(ownTimer);
+      // Said, as the main isolate's "own processes" phase says it — the
+      // thread ends now, under whatever a disposer was still doing.
+      if (cut) {
+        log.warn(
+          "cell-worker",
+          `${name}: shutdown: own processes (${
+            owned.join(", ")
+          }) did not finish inside the ${budget}ms worker close budget — ` +
+            `continuing without them (whatever they still had to write or ` +
+            `release is lost)`,
+        );
+      }
       post({ t: "closed" });
-      self.close();
+      realClose.call(globalThis); // the host's own end — not an `exited`
       return;
     }
     // t === "call"
@@ -593,6 +640,7 @@ export function startCellWorkerHost(cell: CellDef): Promise<never> {
       ?._callId;
     if (callId) callIds.set(callId, id);
     if (action !== null && typeof action === "object") callOf.set(action, id);
+    running.set(id, String((action as { type?: unknown }).type));
     try {
       const settled = callId ? registerCall(callId) : null;
       if (settled) settled.catch(() => {}); // observed via await below; never unhandled
@@ -670,6 +718,7 @@ export function startCellWorkerHost(cell: CellDef): Promise<never> {
         ...thrownPayload(e),
       });
     } finally {
+      running.delete(id);
       if (callId) callIds.delete(callId);
     }
   };

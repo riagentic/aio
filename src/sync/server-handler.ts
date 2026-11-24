@@ -18,7 +18,14 @@ import {
   isKnownOpId,
   issuedHighWater,
   loadOpsSince,
+  loadRefusals,
   persistOp,
+  REFUSAL,
+  REFUSAL_EVICT_AHEAD,
+  refusalCounts,
+  refusalInsert,
+  refusalSweep,
+  refusedReason,
   reserveServerTs,
   settleOp,
 } from "./server-store.ts";
@@ -703,22 +710,17 @@ export function createServerSyncHandler(
       `onMigrate so the log folds, then restart the server — the log and the ` +
       `snapshot on disk are intact meanwhile.`;
   }
-  /** Refuse a client write to a quarantined cell — reason on the wire, once
-   *  per cell in the log. Returns true when the caller must stop. */
-  function refuseIfQuarantined(
-    opId: string,
-    cell: string,
+  /** Refuse a client write to a quarantined cell (`deps.isQuarantined`,
+   *  checked by the caller: no await on the op door's hot path) — reason on
+   *  the wire, recorded. */
+  async function refuseQuarantined(
+    op: DoorOp,
     socket: WebSocket,
-  ): boolean {
-    if (!deps.isQuarantined?.(cell)) return false;
-    const reason = quarantineReason(cell);
-    sendTo(
-      socket,
-      enc("op-rejected", { opId, cell, reason }),
-      `op-rejected (${opId}, quarantined)`,
-    );
-    deps.log.warn(`[sync:server] op ${opId} refused — ${reason}`);
-    return true;
+  ): Promise<void> {
+    const reason = quarantineReason(op.cell);
+    if (await refuseAtDoor(op, reason, socket)) {
+      deps.log.warn(`[sync:server] op ${op.id} refused — ${reason}`);
+    }
   }
 
   // ── Clock drift: an op stamped in the future ──────────────────────────
@@ -750,20 +752,319 @@ export function createServerSyncHandler(
   // on when the frame happens to arrive is not a decision, and D11 promises a
   // decision. (Found by the chaos suite, seed 724, 2026-08-27.)
   //
-  // In-memory and bounded on purpose: the only way a refused op comes back is
-  // a frame that was already in flight on THIS connection, and a restart drops
-  // those with the socket. The reason text is remembered with the id so the
-  // re-refusal says the same thing the first one did, rather than quoting a
-  // drift that has since shrunk.
+  // The reason text is remembered with the id so the re-refusal says the same
+  // thing the first one did, rather than quoting a drift that has since
+  // shrunk.
+  //
+  // In memory (bounded) AND in the store (`sync_refusals`). Memory alone
+  // assumed a refused op comes back only as a frame already in flight on THIS
+  // connection — but any copy of the op does: a twin tab that imported it
+  // from the shared queue, an older build's tab, a resend after a restart or
+  // a deploy. Memory forgot it then (and past its cap), the op's row was
+  // gone with no tombstone, so the resend was applied. The store's record
+  // is consulted under the cell's lock, after memory — the door reads memory
+  // only — and lasts until the op is refused as stale anyway (`refusalWrites`).
+  // Every refusal the client acts on as final is recorded: the ones decided
+  // here (a method, `validate`, clock drift) and the ones at the door (an
+  // unknown cell, access denied, a quarantined cell) — an imported copy of
+  // the op resent after the cause is gone must not be applied either.
+  //
+  // Memory holds every record the store does until it first evicts one: the
+  // records are loaded into it once (`loadRefused`), and only past an
+  // eviction (`_storeAhead`) does an op cost a store read. An op door that
+  // read the store on every op measured ~5% slower (bench op-door-normal).
+  type DoorOp = { id: string; cell: string; hlc: HLC };
   const REFUSED_IDS_CAP = 4096;
   const _refused = new Map<string, string>();
+  let _storeAhead = false;
+  let _refusedLoaded: Promise<void> | undefined;
   function rememberRefusal(opId: string, reason: string): void {
     _refused.delete(opId); // re-inserted: the newest refusal is evicted last
     _refused.set(opId, reason);
     if (_refused.size > REFUSED_IDS_CAP) {
       // Maps iterate in insertion order — evict the oldest.
       _refused.delete(_refused.keys().next().value!);
+      _storeAhead = true;
     }
+  }
+  /** The store's refusal records into memory, once (again after a
+   *  failure): swept first (which also counts them), then the newest,
+   *  inserted oldest first so the newest are evicted last. More than memory
+   *  holds: `_storeAhead`. */
+  function loadRefused(): Promise<void> {
+    return _refusedLoaded ??= sweepRefusals()
+      .then(() => loadRefusals(deps.db, REFUSED_IDS_CAP + 1))
+      .then((rows) => {
+        for (const r of rows.reverse()) {
+          if (!_refused.has(r.id)) rememberRefusal(r.id, r.reason);
+        }
+      }, (e: unknown) => {
+        _refusedLoaded = undefined;
+        throw e;
+      });
+  }
+  // ── The store's refusal records: their life and their number ──────────
+  // EVERY refusal is remembered in memory; the limits below decide only what
+  // is also PERSISTED, and what may wait on a cell's lock. ONLY the server's
+  // clock decides how long a record lives: a client chooses an op's stamp,
+  // its cell, and how many ops it sends. A record runs from the refusal
+  // (`at` = now) and is swept a window later; only an op stamped beyond the
+  // drift limit is kept from its stamp (refused as stale otherwise when its
+  // stamp comes round).
+  //
+  // The limits are sized from what an HONEST client sends — a full offline
+  // queue — PER WINDOW (a record lives one window, so that is what the store
+  // holds per client), and a ceiling far above any honest load:
+  //   QUEUE_OPS        = pendingCap (500) × (synced cells + 1)
+  //                      — one cell: 1000; ten cells: 5500
+  //   per connection   = QUEUE_OPS refusals persisted per window
+  //   ceiling per kind = 100 × QUEUE_OPS — one cell: 100,000 records
+  //                      (~100 B each: ~10 MB), i.e. a hundred clients
+  //                      each refused a FULL queue in the same window
+  // Past a connection's share its refusals are remembered in a separate
+  // bounded map (`_spilled`) and answered without the cell's lock: a flood
+  // cannot evict an honest refusal from memory, nor queue ahead of honest
+  // writes for more than its share.
+  const QUEUE_OPS = SYNC_DEFAULTS.pendingCap * (syncCells.size + 1);
+  const DOOR_PER_CONNECTION = QUEUE_OPS;
+  const RECORDS_CEILING = 100 * QUEUE_OPS;
+  /** Refusals past a connection's share or the ceiling (flood only). */
+  const SPILLED_CAP = 4096;
+  const _spilled = new Map<string, string>();
+  function spill(opId: string, reason: string): void {
+    _spilled.delete(opId);
+    _spilled.set(opId, reason);
+    if (_spilled.size > SPILLED_CAP) {
+      _spilled.delete(_spilled.keys().next().value!);
+    }
+  }
+  /** How often the records are swept (and counted again), at most. */
+  const SWEEP_EVERY_MS = 60_000;
+  /** Each connection's door refusals in its current window. */
+  const _doorShare = new WeakMap<WebSocket, { from: number; n: number }>();
+  /** Records per kind, as the last sweep counted them plus what was written
+   *  since, plus what is being written (reserved before the write, so
+   *  refusals arriving together cannot all pass the ceiling) — checked here,
+   *  never with a query per refusal. */
+  let _counts = new Map<number, number>();
+  let _sweptAt = -Infinity;
+  let _doorFullSaid = false;
+  let _aheadFullSaid = false;
+  /** The longest tombstone window any cell has — an unknown cell's records
+   *  (a client-chosen name, or a cell a later deploy adds) are kept that
+   *  long, and it is the window a connection's share runs over. */
+  function longestWindowMs(): number {
+    let ms = tombstoneWindowMs(undefined);
+    for (const cell of syncCells) {
+      ms = Math.max(ms, tombstoneWindowMs(deps.opRetentionMs?.(cell)));
+    }
+    return ms;
+  }
+  /** Sweep every cell's expired records — each by its window as it is now,
+   *  an unknown cell's by the longest — then count them. A failure is said,
+   *  and loses nothing: expired records stay. */
+  async function sweepRefusals(): Promise<void> {
+    _sweptAt = Date.now();
+    const windows: [string, number][] = [...syncCells].map((cell) => [
+      cell,
+      tombstoneWindowMs(deps.opRetentionMs?.(cell)),
+    ]);
+    try {
+      await deps.db.transaction(
+        refusalSweep(Date.now(), windows, longestWindowMs()),
+      );
+    } catch (e) {
+      deps.log.error(`[sync:server] expired refusal records not swept: ${e}`);
+    }
+    try {
+      const counted = await refusalCounts(deps.db);
+      // Writes in flight are not in the count yet: keep their reservation.
+      for (const [kind, n] of _writing) {
+        counted.set(kind, (counted.get(kind) ?? 0) + n);
+      }
+      _counts = counted;
+    } catch (e) {
+      deps.log.error(`[sync:server] refusal records not counted: ${e}`);
+    }
+  }
+  /** Records being written, per kind (see `_counts`). */
+  const _writing = new Map<number, number>();
+  /** Refuse an op whose row was stored: the record and the row's delete are
+   *  ONE transaction — a crash between two commits left a record for an op
+   *  the boot then applied, or a deleted row with no record. */
+  async function refuseRow(
+    op: { id: string; cell: string; hlc: HLC },
+    reason: string,
+  ): Promise<void> {
+    rememberRefusal(op.id, reason);
+    if (Date.now() - _sweptAt > SWEEP_EVERY_MS) await sweepRefusals();
+    await deps.db.transaction([
+      refusalInsert(op.id, op.cell, reason, Date.now(), REFUSAL.decided),
+      { sql: "DELETE FROM sync_ops WHERE id = ?", params: [op.id] },
+    ]);
+  }
+  /** Take one of the connection's door slots for this window (see above);
+   *  false past its share — said once per connection and window. */
+  function takeDoorSlot(socket: WebSocket): boolean {
+    const now = Date.now();
+    let share = _doorShare.get(socket);
+    if (!share || now - share.from > longestWindowMs()) {
+      _doorShare.set(socket, share = { from: now, n: 0 });
+    }
+    if (share.n >= DOOR_PER_CONNECTION) {
+      if (share.n === DOOR_PER_CONNECTION) {
+        share.n++; // said once
+        deps.log.warn(
+          `[sync:server] a connection had ${DOOR_PER_CONNECTION} ops refused ` +
+            `at the door in one tombstone window — more than a full offline ` +
+            `queue; its further refusals this window are remembered in ` +
+            `memory only and do not wait on the cell's lock: after a restart ` +
+            `(or past ${SPILLED_CAP} such), a resend of one after the cause is ` +
+            `gone would be applied`,
+        );
+      }
+      return false;
+    }
+    share.n++;
+    return true;
+  }
+  function giveBackDoorSlot(socket: WebSocket): void {
+    const share = _doorShare.get(socket);
+    if (share && share.n > 0 && share.n <= DOOR_PER_CONNECTION) share.n--;
+  }
+  /** Refuse at the door — an unknown cell, access, quarantine, clock drift.
+   *  An op refused before is refused again with its first reason — from
+   *  memory, or one store read — without the cell's lock and without using
+   *  the connection's share. Otherwise, within the share and under the
+   *  cell's lock: an op the store holds (a resend after a lost ack of an
+   *  APPLIED op) is re-acked as a duplicate (returns false); else the
+   *  refusal is remembered and persisted (up to the ceiling). Past the share
+   *  it is remembered apart (`_spilled`), without the lock. Then the origin
+   *  is told (`frame`: extra fields). */
+  async function refuseAtDoor(
+    op: DoorOp,
+    reason: string,
+    socket: WebSocket,
+    frame: Record<string, unknown> = {},
+  ): Promise<boolean> {
+    if (refuseIfRefusedBefore(op.id, op.cell, socket)) return true;
+    await loadRefused();
+    if (_storeAhead) {
+      // A record is never written for an op the store holds, so a hit here
+      // needs no lock: the op cannot be applied meanwhile.
+      const stored = await refusedReason(deps.db, op.id);
+      if (stored !== undefined) {
+        rememberRefusal(op.id, stored);
+        return refuseIfRefusedBefore(op.id, op.cell, socket, stored);
+      }
+    }
+    const rejected = () =>
+      sendTo(
+        socket,
+        enc("op-rejected", { opId: op.id, cell: op.cell, reason, ...frame }),
+        `op-rejected for ${op.id}`,
+      );
+    if (!takeDoorSlot(socket)) {
+      spill(op.id, reason);
+      rejected();
+      return true;
+    }
+    let refused = true;
+    await withLock(op.cell, async () => {
+      if (await isKnownOpId(deps.db, op.id)) {
+        refused = false;
+        giveBackDoorSlot(socket);
+        const serverTs = await getOpServerTs(deps.db, op.id);
+        sendTo(
+          socket,
+          enc("sync-ack", {
+            cell: op.cell,
+            opId: op.id,
+            serverHlc: clock.tick(),
+            ...(serverTs !== null ? { serverTs } : {}),
+            serverNow: Date.now(),
+          }),
+          `sync-ack for ${op.id} (a duplicate, at the door)`,
+        );
+        return;
+      }
+      if (await refuseIfRefusedStored(op.id, op.cell, socket)) {
+        giveBackDoorSlot(socket);
+        return;
+      }
+      if (await recordRefusal(op, reason)) rememberRefusal(op.id, reason);
+      else spill(op.id, reason);
+      rejected();
+    });
+    return refused;
+  }
+  /** Persist a refusal decided at the door (no row), before the origin is
+   *  told. False past the ceiling (flood only): the caller remembers it
+   *  apart. A failed write is said, and counts as remembered — memory holds
+   *  it, a restart would not. */
+  async function recordRefusal(op: DoorOp, reason: string): Promise<boolean> {
+    const now = Date.now();
+    if (now - _sweptAt > SWEEP_EVERY_MS) await sweepRefusals();
+    const ahead = op.hlc[0] - now > SYNC_DEFAULTS.maxDrift;
+    const kind = ahead ? REFUSAL.ahead : REFUSAL.door;
+    const held = _counts.get(kind) ?? 0;
+    const stmts = [];
+    if (!ahead && held >= RECORDS_CEILING) {
+      if (!_doorFullSaid) {
+        _doorFullSaid = true;
+        deps.log.warn(
+          `[sync:server] ${RECORDS_CEILING} records of ops refused at the door ` +
+            `are kept — a flood, far past any honest load; further refusals ` +
+            `are remembered in memory only until the oldest expire (each a ` +
+            `tombstone window after its refusal): after a restart (or past ` +
+            `${SPILLED_CAP} such), a resend of one after the cause is gone ` +
+            `would be applied`,
+        );
+      }
+      return false;
+    }
+    if (ahead && held >= RECORDS_CEILING) {
+      stmts.push(REFUSAL_EVICT_AHEAD);
+      if (!_aheadFullSaid) {
+        _aheadFullSaid = true;
+        deps.log.warn(
+          `[sync:server] ${RECORDS_CEILING} records of ops stamped ahead of ` +
+            `the server's clock are kept — a flood, far past any honest load; ` +
+            `the furthest ahead is dropped for each new one. A dropped one is ` +
+            `refused again while it is still ahead or remembered; once its ` +
+            `stamp comes round and it has left memory it would be applied — ` +
+            `no restart needed`,
+        );
+      }
+    }
+    stmts.push(
+      refusalInsert(op.id, op.cell, reason, ahead ? op.hlc[0] : now, kind),
+    );
+    // Reserved BEFORE the write: refusals in flight together (each cell has
+    // its own lock) must not all read a count under the ceiling.
+    const evicting = stmts.length > 1 ? 1 : 0;
+    _counts.set(kind, held + 1 - evicting);
+    _writing.set(kind, (_writing.get(kind) ?? 0) + 1 - evicting);
+    let wrote = 1 - evicting;
+    try {
+      const res = await deps.db.transaction(stmts);
+      // What the write actually changed, against what was reserved.
+      wrote = res.at(-1)!.changes - (evicting ? res[0]!.changes : 0);
+      if (!ahead) _doorFullSaid = false;
+    } catch (e) {
+      wrote = 0;
+      deps.log.error(
+        `[sync:server] refusal of op ${op.id} (${op.cell}) not recorded — ` +
+          `after a restart a resend of it would be applied: ${e}`,
+      );
+    } finally {
+      _writing.set(kind, (_writing.get(kind) ?? 0) - (1 - evicting));
+      _counts.set(
+        kind,
+        (_counts.get(kind) ?? 0) - (1 - evicting) + wrote,
+      );
+    }
+    return true;
   }
   /** Re-refuse an op this server already refused — same reason, same frame.
    *
@@ -779,18 +1080,19 @@ export function createServerSyncHandler(
    *  kept a confirmed state without it, forever. (Found by the r3 sync hunt,
    *  2026-09-19; pinned by tests/sync/refusal-sticks.test.ts.)
    *
-   *  Checked at the door AND again under the cell's lock: a duplicate queued
-   *  behind the lock passed the door before the first delivery was refused. */
+   *  Checked at the door (memory) AND again under the cell's lock (memory,
+   *  then the store — `refuseIfRefusedStored`): a duplicate queued behind the
+   *  lock passed the door before the first delivery was refused. */
   function refuseIfRefusedBefore(
     opId: string,
     cell: string,
     socket: WebSocket,
+    reason = _refused.get(opId) ?? _spilled.get(opId),
   ): boolean {
-    const reason = _refused.get(opId);
     if (reason === undefined) return false;
     sendTo(
       socket,
-      enc("op-rejected", { opId, cell, reason }),
+      enc("op-rejected", { opId, cell, reason, again: true }),
       `op-rejected (${opId}, refused before)`,
     );
     deps.log.debug(
@@ -798,12 +1100,28 @@ export function createServerSyncHandler(
     );
     return true;
   }
-  function refuseIfDrifted(
+  /** {@linkcode refuseIfRefusedBefore} under the cell's lock: memory, then
+   *  the store's record — what a restart, a deploy or the cap left out of
+   *  memory. */
+  async function refuseIfRefusedStored(
+    opId: string,
+    cell: string,
+    socket: WebSocket,
+  ): Promise<boolean> {
+    await loadRefused();
+    let reason = _refused.get(opId) ?? _spilled.get(opId);
+    if (reason === undefined && _storeAhead) {
+      reason = await refusedReason(deps.db, opId);
+      if (reason !== undefined) rememberRefusal(opId, reason);
+    }
+    return refuseIfRefusedBefore(opId, cell, socket, reason);
+  }
+  async function refuseIfDrifted(
     opId: string,
     cell: string,
     hlc: HLC,
     socket: WebSocket,
-  ): boolean {
+  ): Promise<boolean> {
     const ahead = hlc[0] - Date.now();
     if (ahead <= SYNC_DEFAULTS.maxDrift) return false;
     const reason =
@@ -812,15 +1130,13 @@ export function createServerSyncHandler(
       `refused because it would win every last-write-wins comparison until ` +
       `the clocks meet. Correct this device's system clock (turn on ` +
       `automatic time sync) and the change can be made again.`;
-    rememberRefusal(opId, reason);
-    sendTo(
-      socket,
-      // `serverNow`: the client's clock is the cause, and an HLC that ran
-      // ahead is replaced only once the client has heard the server's time.
-      enc("op-rejected", { opId, cell, reason, serverNow: Date.now() }),
-      `op-rejected (${opId}, clock drift)`,
-    );
-    deps.log.warn(`[sync:server] op ${opId} (${cell}) refused — ${reason}`);
+    // `serverNow`: the client's clock is the cause, and an HLC that ran
+    // ahead is replaced only once the client has heard the server's time.
+    if (
+      await refuseAtDoor({ id: opId, cell, hlc }, reason, socket, {
+        serverNow: Date.now(),
+      })
+    ) deps.log.warn(`[sync:server] op ${opId} (${cell}) refused — ${reason}`);
     return true;
   }
 
@@ -1411,23 +1727,22 @@ export function createServerSyncHandler(
         // nothing said to its origin. The client re-sent it on every
         // reconnect forever, `onRejected` never fired, and the pending count
         // never drained. D11: the origin is always told.
-        sendTo(
+        await refuseAtDoor(
+          op,
+          `unknown cell "${op.cell}" — this server does not sync it`,
           socket,
-          enc("op-rejected", {
-            opId: op.id,
-            cell: op.cell,
-            reason: `unknown cell "${op.cell}" — this server does not sync it`,
-          }),
-          `op-rejected for ${op.id}`,
         );
         return;
       }
       // Refuse before persist: an ack is a durability promise, and a
-      // quarantined cell cannot keep it (see `refuseIfQuarantined`).
-      if (refuseIfQuarantined(op.id, op.cell, socket)) return;
+      // quarantined cell cannot keep it (see `refuseQuarantined`).
+      if (deps.isQuarantined?.(op.cell)) {
+        return await refuseQuarantined(op, socket);
+      }
       if (holdIfHeld(socket)) return;
       if (refuseIfRefusedBefore(op.id, op.cell, socket)) return;
-      if (refuseIfDrifted(op.id, op.cell, op.hlc, socket)) return;
+      // Access BEFORE the drift check: a client without write access must not
+      // get a drift refusal recorded either.
       // AUTH-1: enforce the cell's declarative `access` rule on the sync path
       // too. Without this, a client that passes /ws (any authed user in
       // per-user mode) could mutate an `access:"admin"` cell via an op frame,
@@ -1441,22 +1756,15 @@ export function createServerSyncHandler(
             (meta.user as { id?: string })?.id ?? "anonymous client"
           } — dropping`,
         );
-        sendTo(
-          socket,
-          enc("op-rejected", {
-            opId: op.id,
-            cell: op.cell,
-            reason: "access denied",
-          }),
-          `op-rejected (${op.id}, access denied)`,
-        );
+        await refuseAtDoor(op, "access denied", socket);
         return;
       }
+      if (await refuseIfDrifted(op.id, op.cell, op.hlc, socket)) return;
 
       await withLock(op.cell, async () => {
         // Under the lock: the first delivery may have been refused while this
         // one waited for it (see `refuseIfRefusedBefore`).
-        if (refuseIfRefusedBefore(op.id, op.cell, socket)) return;
+        if (await refuseIfRefusedStored(op.id, op.cell, socket)) return;
         // Under the lock, before the persist — see `refuseIfStale`.
         if (await refuseIfStale(op.id, op.cell, op.hlc, socket)) return;
         // AGAIN, here: the door's check ran before this op queued on the
@@ -1543,9 +1851,7 @@ export function createServerSyncHandler(
             const rejection = takeRejectionFor(action, op.cell);
             if (rejection) {
               rejectedReason = rejection.reason;
-              await deps.db.execute("DELETE FROM sync_ops WHERE id = ?", [
-                op.id,
-              ]);
+              await refuseRow(op, rejectedReason);
             } else await settle(op.id, op.cell);
           } catch (e) {
             if (isHeldRefusal(e)) {
@@ -1563,9 +1869,7 @@ export function createServerSyncHandler(
               deps.log.error(
                 `[sync:server] dispatch of op ${op.id} failed: ${e}`,
               );
-              await deps.db.execute("DELETE FROM sync_ops WHERE id = ?", [
-                op.id,
-              ])
+              await refuseRow(op, rejectedReason)
                 // A failed cleanup is NOT cosmetic: the op stays in `sync_ops`,
                 // so the next drain picks up the same already-failed op and
                 // retries it — forever, silently. That is the server twin of the
@@ -1587,7 +1891,6 @@ export function createServerSyncHandler(
           return;
         }
         if (rejectedReason !== null) {
-          rememberRefusal(op.id, rejectedReason);
           sendTo(
             socket,
             enc("op-rejected", {
@@ -1840,27 +2143,23 @@ export function createServerSyncHandler(
             deps.log.warn(
               `[sync:server] pending op for unknown cell "${pending.cell}" — rejecting`,
             );
-            sendTo(
+            await refuseAtDoor(
+              pending,
+              `unknown cell "${pending.cell}" — this server does not sync it`,
               socket,
-              enc("op-rejected", {
-                opId: pending.id,
-                cell: pending.cell,
-                reason:
-                  `unknown cell "${pending.cell}" — this server does not sync it`,
-              }),
-              `op-rejected for pending op ${pending.id}`,
             );
             continue;
           }
           // Same quarantine gate as handleOp: this is the path that carries a
           // reconnect's whole offline queue, so it is the one that would put
           // the most undurable writes into a log nobody can fold.
-          if (refuseIfQuarantined(pending.id, pending.cell, socket)) continue;
+          if (deps.isQuarantined?.(pending.cell)) {
+            await refuseQuarantined(pending, socket);
+            continue;
+          }
           if (refuseIfRefusedBefore(pending.id, pending.cell, socket)) continue;
-          if (
-            refuseIfDrifted(pending.id, pending.cell, pending.hlc, socket)
-          ) continue;
-          // Same access gate as handleOp — pending ops are client-submitted.
+          // Same access gate as handleOp — pending ops are client-submitted —
+          // and before the drift check, as there.
           if (
             deps.accessCheck &&
             !deps.accessCheck(
@@ -1878,22 +2177,19 @@ export function createServerSyncHandler(
             // re-sent on every reconnect, re-evaluated against the access gate
             // every round. A denial the client never hears about is a
             // leak that looks like a hang.
-            sendTo(
-              socket,
-              enc("op-rejected", {
-                opId: pending.id,
-                cell: pending.cell,
-                reason: "access denied",
-              }),
-              `op-rejected for pending op ${pending.id}`,
-            );
+            await refuseAtDoor(pending, "access denied", socket);
             continue;
           }
+          if (
+            await refuseIfDrifted(pending.id, pending.cell, pending.hlc, socket)
+          ) continue;
           await withLock(pending.cell, async () => {
             // The path that carries the OLDEST ops — a reconnect's whole
             // offline queue — so the one most likely to hold a resend the
             // store no longer recognises. See `refuseIfStale`.
-            if (refuseIfRefusedBefore(pending.id, pending.cell, socket)) return;
+            if (await refuseIfRefusedStored(pending.id, pending.cell, socket)) {
+              return;
+            }
             if (
               await refuseIfStale(pending.id, pending.cell, pending.hlc, socket)
             ) return;
@@ -1968,9 +2264,7 @@ export function createServerSyncHandler(
                 const rejection = takeRejectionFor(action, pending.cell);
                 if (rejection) {
                   rejectedReason = rejection.reason;
-                  await deps.db.execute("DELETE FROM sync_ops WHERE id = ?", [
-                    pending.id,
-                  ]);
+                  await refuseRow(pending, rejectedReason);
                 } else await settle(pending.id, pending.cell);
               } catch (e) {
                 if (isHeldRefusal(e)) { // see handleOp
@@ -1988,11 +2282,11 @@ export function createServerSyncHandler(
                 deps.log.error(
                   `[sync:server] dispatch of pending op ${pending.id} failed: ${e}`,
                 );
-                await deps.db.execute("DELETE FROM sync_ops WHERE id = ?", [
-                  pending.id,
-                  // Same as the drain path above: a swallowed delete leaves the
-                  // op to be reprocessed on every pass, with nothing said.
-                ]).catch((delErr: unknown) =>
+                // Same as the drain path above: a swallowed delete leaves the
+                // op to be reprocessed on every pass, with nothing said.
+                await refuseRow(pending, rejectedReason).catch((
+                  delErr: unknown,
+                ) =>
                   deps.log.error(
                     `[sync:server] could not delete failed pending op ` +
                       `${pending.id} — it will be retried on every drain ` +
@@ -2020,7 +2314,6 @@ export function createServerSyncHandler(
               }
             }
             if (rejectedReason !== null) {
-              rememberRefusal(pending.id, rejectedReason);
               sendTo(
                 socket,
                 enc("op-rejected", {

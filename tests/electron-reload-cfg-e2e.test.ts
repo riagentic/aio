@@ -15,7 +15,7 @@
 // with a bundle that records exactly what reaches the page.
 //
 // Same gate and harness shape as tests/electron-route-change-e2e.test.ts:
-// opt in with ELECTRON_E2E=1, needs node_modules/.bin/electron and a display.
+// opt in with ELECTRON_E2E=1, needs the tool-cache Electron (tests/electron-test-runtime.ts) and a display.
 import { childEnv } from "./e2e-app-harness.ts";
 import { assert, assertEquals } from "@std/assert";
 import { join } from "@std/path";
@@ -24,8 +24,8 @@ import { createUDSListener } from "../src/server/aio.ts";
 import { freePort } from "../src/testing/server-test.ts";
 import { testDisplayEnv } from "../src/testing/test-display.ts";
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
+import { ELECTRON_BIN, ELECTRON_MISSING } from "./electron-test-runtime.ts";
 
-const ELECTRON_BIN = "node_modules/.bin/electron";
 const CDP_PORT = freePort();
 
 // The "bundle": what a renderer does at the transport layer and nothing
@@ -43,7 +43,7 @@ function shouldSkip(): string | null {
   try {
     Deno.statSync(ELECTRON_BIN);
   } catch {
-    return "Electron not installed — run: deno task install:electron";
+    return ELECTRON_MISSING;
   }
   if (!Deno.env.get("DISPLAY") && !Deno.env.get("WAYLAND_DISPLAY")) {
     return "no display (set DISPLAY or WAYLAND_DISPLAY)";

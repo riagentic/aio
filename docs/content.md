@@ -41,6 +41,7 @@
 - [AIO -- Project Structure](basics/project-structure.md) — …and tests/ beside src/, mirroring that structure:
 - [AIO Quickstart](basics/quickstart.md) — Start a new aio app from scratch.
 - [Versioning & Deprecation Policy](basics/semver-policy.md) — aio follows semver from 1.0.0 on.
+- [Support & maintenance](basics/support.md) — aio 1.0 is the last line of the TypeScript/Deno framework.
 - [Tutorial -- Building with AIO Step by Step](basics/tutorial.md) — Each section builds on the previous, but you can stop at any point.
 - [Where does this code run?](basics/where-code-runs.md) — aio has one syntax and six places it executes.
 - [aio on Windows and macOS](basics/windows-macos.md) — Most snippets in these docs are written for a POSIX shell on Linux.
@@ -62,7 +63,7 @@
 
 ## UI — AIR renderer — components, signals, routing, forms
 
-- [Rendering & UI](ui/README.md) — AIO uses AIR — a built-in signal-based renderer (84 KB gzipped with the
+- [Rendering & UI](ui/README.md) — AIO uses AIR — a built-in signal-based renderer (88 KB gzipped with the
 - [AIR Advanced Patterns](ui/air-advanced.md) — SSR, portals, islands, code splitting, virtual scrolling, dimensions, deferred
 - [AIR Animation](ui/air-animation.md) — CSS-first declarative transitions for enter/exit animations, imperative spring
 - [AIR vs React vs Best-in-Class — Full Comparison](ui/air-comparison.md) — Reference frameworks: React 19, Solid.js 1.9 (signal pioneer), Svelte
@@ -168,10 +169,10 @@
 
 ## Upgrade guides — version-to-version migration notes
 
-- [Upgrade Guides](upgrade/README.md) — every one, newest first (102 pages)
+- [Upgrade Guides](upgrade/README.md) — every one, newest first (103 pages)
+- [Upgrading from 1.0.27-beta to 1.0.28](upgrade/from-1.0.27-beta-to-1.0.28.md) — Nothing is removed or renamed, and no default moves.
 - [Upgrading from 1.0.26-beta to 1.0.27-beta](upgrade/from-1.0.26-beta-to-1.0.27-beta.md) — Nothing is removed, renamed or changed in behaviour.
 - [Upgrading from 1.0.25-beta to 1.0.26-beta](upgrade/from-1.0.25-beta-to-1.0.26-beta.md) — Nothing is removed or renamed.
-- [Upgrading from 1.0.24-beta to 1.0.25-beta](upgrade/from-1.0.24-beta-to-1.0.25-beta.md) — Nothing is removed or renamed.
 - [The aio restructure — alpha27/alpha28 breaking changes](upgrade/restructure.md) — This guide tracks every breaking change of the restructure
 
 ## Design specs — decision records — background, not manuals

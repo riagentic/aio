@@ -103,9 +103,11 @@ export function updateTarballLine(
   app: string,
   out: string,
 ): string {
+  // aio-ok: path-split — a DMG is built on macOS (POSIX paths only)
+  const name = app.slice(app.lastIndexOf("/") + 1);
   return `COPYFILE_DISABLE=1 tar --no-mac-metadata -czf ${q(out)} -C ${
     q(stage)
-  } ${q(app.slice(app.lastIndexOf("/") + 1))}`;
+  } ${q(name)}`;
 }
 
 /** The `codesign` lines that seal an assembled `.app`, deepest component
@@ -234,9 +236,9 @@ export function localDmgScript(opts: {
   updateOut?: string;
 }): string {
   const stage = `${opts.workDir}/stage`;
-  const app = `${stage}/${
-    opts.appPath.slice(opts.appPath.lastIndexOf("/") + 1)
-  }`;
+  // aio-ok: path-split — a DMG is built on macOS (POSIX paths only)
+  const name = opts.appPath.slice(opts.appPath.lastIndexOf("/") + 1);
+  const app = `${stage}/${name}`;
   return [
     "set -euo pipefail",
     DMG_UMASK,

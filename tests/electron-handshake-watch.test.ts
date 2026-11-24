@@ -36,8 +36,7 @@ import { descendantPids } from "../src/server/single-instance-lock.ts";
 import { testDisplayEnv } from "../src/testing/test-display.ts";
 import { accountEnv } from "./e2e-app-harness.ts";
 import { localEndpoint, localIdle } from "./local-endpoint-helper.ts";
-
-const ELECTRON_BIN = "node_modules/.bin/electron";
+import { ELECTRON_BIN, ELECTRON_MISSING } from "./electron-test-runtime.ts";
 
 /** Why the real-Electron cases do not run here, or null. Same gate as
  *  tests/electron-server-gone-e2e.test.ts. */
@@ -46,7 +45,7 @@ function realSkip(): string | null {
   try {
     Deno.statSync(ELECTRON_BIN);
   } catch {
-    return "Electron not installed — run: deno task install:electron";
+    return ELECTRON_MISSING;
   }
   if (!Deno.env.get("DISPLAY") && !Deno.env.get("WAYLAND_DISPLAY")) {
     return "no display (set DISPLAY or WAYLAND_DISPLAY)";

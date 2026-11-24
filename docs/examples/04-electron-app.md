@@ -11,10 +11,10 @@ cloud, no accounts — just your notes on your machine.
   "version": "0.1.0",
   "tasks": {
     "dev": "deno run -A src/app.ts",
-    "compile": "deno run -A jsr:@riagentic/aio@1.0.0-beta/build-all --build-spec=jsr:@riagentic/aio@1.0.0-beta/build --targets=electron"
+    "compile": "deno run -A jsr:@riagentic/aio@1.0.28/build-all --build-spec=jsr:@riagentic/aio@1.0.28/build --targets=electron"
   },
   "imports": {
-    "aio": "jsr:@riagentic/aio@1.0.0-beta"
+    "aio": "jsr:@riagentic/aio@1.0.28"
   }
 }
 ```

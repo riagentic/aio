@@ -359,6 +359,12 @@ const liveRefs = processRefs() ?? (() => {
  *  lock dir there is not an ownerless temp home. */
 const lockRuled = new Set<string>();
 
+/** aio-rs (aio's successor, built on the same machines) keeps its sockets in
+ *  `<runtime base>/aio-rt/`, or `/tmp/aio-rt-<uid>/` when that path is too
+ *  long — `aio-` by name, never aio's: not judged, not swept, never charged
+ *  to an aio run. (A full check blamed itself for one an aio-rs run made.) */
+const isAioRsDir = (name: string): boolean => /^aio-rt(-\d+)?$/.test(name);
+
 for (const root of lockRoots()) {
   let entries: Deno.DirEntry[] = [];
   try {
@@ -367,7 +373,9 @@ for (const root of lockRoots()) {
     continue;
   }
   for (const e of entries) {
-    if (!e.isDirectory || !e.name.startsWith("aio")) continue;
+    if (!e.isDirectory || !e.name.startsWith("aio") || isAioRsDir(e.name)) {
+      continue;
+    }
     const dir = join(root, e.name);
     const scoped = e.name !== "aio";
     let live = 0;
@@ -625,6 +633,8 @@ for (const { dir: root, requirePrefix } of scratchRoots()) {
       // An Electron window's preload dir, as builds before 1.0.17 made it
       // (the temp dir, no owner recorded): any aio app's, maybe a live one's.
       if (e.name.startsWith("aio-preload-")) continue;
+      // aio-rs's sockets, live or not: never aio's to remove.
+      if (requirePrefix && isAioRsDir(e.name)) continue;
       const dir = join(root, e.name);
       if (lockRuled.has(dir) || liveRuns.dirs.has(dir)) continue;
       if (foldedRefs.some((r) => namesPath(r, dir))) continue;
@@ -717,7 +727,7 @@ function scopedLockDirs(): string[] {
         // this run for another app's live window.
         if (
           e.isDirectory && e.name.startsWith("aio-") &&
-          !e.name.startsWith("aio-preload-")
+          !e.name.startsWith("aio-preload-") && !isAioRsDir(e.name)
         ) {
           out.push(join(root, e.name));
         }

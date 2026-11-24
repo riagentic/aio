@@ -220,7 +220,7 @@ export async function buildAndroid(cfg: BuildConfig): Promise<void> {
   for (const f of templateFiles) {
     const path = join(androidDir, f);
     const content = await Deno.readTextFile(path);
-    const filled = _fillTemplate(content, {
+    const subs: Record<string, string> = {
       "{{APPLICATION_ID}}": applicationId,
       "{{VERSION_CODE}}": String(appVersion.code),
       "{{VERSION_NAME}}": appVersion.name,
@@ -248,12 +248,13 @@ export async function buildAndroid(cfg: BuildConfig): Promise<void> {
         appTitle ?? binaryName,
         cfg.androidColorScheme,
       ),
-    });
+    };
+    const filled = _fillTemplate(content, subs);
     // A token no substitution knows (an overlay's typo, a template key from
     // another aio version) reaches gradle as text and fails it opaquely, or
     // ships as text — said here, by name. A warning, not a stop: a token in a
     // Kotlin comment built before and still does.
-    for (const t of _leftoverTokens(filled)) {
+    for (const t of _leftoverTokens(content, subs)) {
       console.warn(
         `${HEY} ${f}: ${t} is not a placeholder aio fills — it is left as ` +
           `written (a typo, or a key from another aio version?)`,
@@ -289,6 +290,33 @@ export async function buildAndroid(cfg: BuildConfig): Promise<void> {
     if (refusal) {
       console.error(`${NO} ${refusal}`);
       Deno.exit(1);
+    }
+    const kotlin = await Promise.all(
+      overlaid.filter((f) => /\.(kt|java)$/.test(f)).map((f) =>
+        Deno.readTextFile(join(androidDir, f))
+      ),
+    );
+    if (legacyBackOverride(kotlin.join("\n"))) {
+      const manifestPath = join(androidDir, "app/src/main/AndroidManifest.xml");
+      const optedOut = _optOutPredictiveBack(
+        await Deno.readTextFile(manifestPath),
+      );
+      if (optedOut !== null) await Deno.writeTextFile(manifestPath, optedOut);
+      console.warn(
+        `${HEY} your android/…/MainActivity.kt takes Back by overriding ` +
+          `onBackPressed, which Android never calls for an app targeting ` +
+          `API 36 (this build does: Google Play requires it). ` +
+          (optedOut !== null
+            ? `This build opts the activity out of predictive back ` +
+              `(android:enableOnBackInvokedCallback="false") so Back works ` +
+              `as before — a later Android may drop that opt-out. `
+            : `Your own AndroidManifest.xml decides it: without ` +
+              `android:enableOnBackInvokedCallback="false" on the activity, ` +
+              `Back closes the app without asking the page. `) +
+          `Move to an OnBackPressedCallback — the "back" callback and its ` +
+          `addCallback line in onCreate in aio's ` +
+          `android-template/app/src/main/java/aio/app/MainActivity.kt.`,
+      );
     }
   }
 
@@ -614,7 +642,7 @@ android {
 
 /** Does this APK need to talk to a plaintext `http://` / `ws://` server?
  *
- *  Android blocks cleartext by default from targetSdk 28 (this template is 35),
+ *  Android blocks cleartext by default from targetSdk 28 (this template is 36),
  *  so an APK without this attribute reaches a plain-http server not at all —
  *  `net::ERR_CLEARTEXT_NOT_PERMITTED`, on a target whose whole purpose is
  *  "enter your server's URL". It used to be added by the dev rewrite ALONE, so
@@ -885,7 +913,7 @@ ${htmlOpen()}
   <div class="card">
     <h1>aio</h1>
     <form id="f">
-      <input id="addr" type="text" placeholder="server address or share link" autofocus spellcheck="false" />
+      <input id="addr" type="text" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="server address or share link" autofocus spellcheck="false" />
 ${
     ios
       ? ""
@@ -993,10 +1021,14 @@ ${
     // The address as it will be opened. Typed without a scheme it is http —
     // unless it carries a key (?token=): a share link is https unless it
     // says otherwise, and a key must not leave in clear text by default.
+    // The scheme is matched case-blind and written back lower-case: a phone
+    // keyboard capitalises the first letter, and \`Https://h:8443\` read as
+    // bare made \`http://Https://h:8443\` — host "https".
     function parse(v){
-      var bare=v.indexOf('http://')!==0&&v.indexOf('https://')!==0,u=null;
+      var m=/^(https?):\\/\\//i.exec(v);if(m)v=m[1].toLowerCase()+v.slice(m[1].length);
+      var bare=!m,u=null;
       try{u=new URL(bare?'http://'+v:v);if(bare&&u.searchParams.get('token'))u=new URL('https://'+v)}catch(x){u=null}
-      return {bare:bare,u:u};
+      return {bare:bare,u:u,v:v};
     }
     // A keyed link over plain http to another machine: allowed (a keyed LAN
     // app served with --no-tls must keep working), and SAID — whoever shares
@@ -1022,7 +1054,7 @@ ${
     ios ? "''" : "document.getElementById('pin').value.trim()"
   };
       if(!v)return;
-      var p=parse(v),bare=p.bare,u=p.u;
+      var p=parse(v),bare=p.bare,u=p.u;v=p.v;
       if(!u){err.textContent='Invalid URL';return}
       err.textContent='';
       if(pin){pair(bare?['https://'+u.host].concat(strict&&clear(u)?[]:['http://'+u.host]):[u.origin],pin,0);return}
@@ -1432,17 +1464,31 @@ export function _fillTemplate(
   // `{{ APP_NAME }}`, `{{\tAPP_NAME\n}}` → `{{APP_NAME}}`, before any lookup.
   // Only `[A-Z_]` names are tokens, so `{{ somethingLowercase }}` is left
   // exactly as written.
-  let out = content.replace(/\{\{\s*([A-Z_]+)\s*\}\}/g, "{{$1}}");
-  for (const [token, value] of Object.entries(subs)) {
-    out = out.replaceAll(token, () => value);
-  }
-  return out;
+  //
+  // ONE pass over the template, never one pass per token: a value is inserted
+  // verbatim and never scanned again. Per-token passes re-expanded a title
+  // that spells a later token — `Pick {{ICON_ATTR}} here` became
+  // `android:label="Pick android:icon="@mipmap/ic_launcher" here"`, a
+  // manifest that does not parse. A token with no value is left exactly as
+  // written, so `_leftoverTokens` still names it.
+  return content.replace(
+    /\{\{\s*([A-Z_]+)\s*\}\}/g,
+    (_m, name: string) => subs[`{{${name}}}`] ?? `{{${name}}}`,
+  );
 }
 
-/** The `{{UPPER_CASE}}` tokens left after {@link _fillTemplate}, once each.
+/** The `{{UPPER_CASE}}` tokens in `text` that `subs` has no value for, once
+ *  each. Give it the TEMPLATE and the subs {@link _fillTemplate} got: scanning
+ *  the filled output also found tokens inside inserted values — a title
+ *  `Pick {{ICON_ATTR}} here` built correctly and was warned about as a typo.
  *  Pure. @internal */
-export function _leftoverTokens(filled: string): string[] {
-  return [...new Set(filled.match(/\{\{[A-Z_]+\}\}/g) ?? [])];
+export function _leftoverTokens(
+  text: string,
+  subs: Record<string, string> = {},
+): string[] {
+  const names = [...text.matchAll(/\{\{\s*([A-Z_]+)\s*\}\}/g)]
+    .map((m) => `{{${m[1]}}}`);
+  return [...new Set(names)].filter((t) => !Object.hasOwn(subs, t));
 }
 
 const MAIN_ACTIVITY = "app/src/main/java/aio/app/MainActivity.kt";
@@ -1543,6 +1589,16 @@ export function safeDevUrl(devUrl: string): string {
   return parsed.href;
 }
 
+/** The `loadUrl(…)` argument a dev APK opens: {@link safeDevUrl}'s URL as a
+ *  Kotlin string LITERAL, through `kotlinString`. `safeDevUrl` alone is not
+ *  enough to paste: a URL keeps `$`, `{`, `}` and `\` in its query and
+ *  fragment, and inside `"…"` Kotlin reads `${…}` as code — `?x=${…}` ran
+ *  whatever it held, and a lone `\` broke the build. Escaping (not refusing)
+ *  keeps every working dev URL working, byte for byte. Pure. @internal */
+export function _devUrlLiteral(devUrl: string): string {
+  return kotlinString(safeDevUrl(devUrl));
+}
+
 /** What an app's own `android/…/MainActivity.kt` drops of the template's.
  *  Pure — `sources` is every Kotlin/Java file the overlay supplied, joined.
  *
@@ -1553,7 +1609,7 @@ export function safeDevUrl(devUrl: string): string {
  *   - the durable store — a STANDALONE APK only (a client/dev APK never gets
  *     it, by design): the page looks for the JS global `"AioNativeStore"`, so
  *     the overlay must inject one under that exact name;
- *   - the insets frame — every APK: targetSdk 35 draws edge-to-edge, and
+ *   - the insets frame — every APK: targetSdk 35+ draws edge-to-edge, and
  *     without a listener the page draws under the status bar;
  *   - the splash — only with deno.json `build.splash`: the app asked for one,
  *     and an activity without `AioSplash` shows none, with nothing said. */
@@ -1621,7 +1677,7 @@ export function ownActivityLosses(
   ) {
     out.push(
       `your android/…/MainActivity.kt (and its res/ XML) sets no ` +
-        `window-insets handling, so on Android 15+ (targetSdk 35 is ` +
+        `window-insets handling, so on Android 15+ (targetSdk 35+ is ` +
         `edge-to-edge) the page draws UNDER the status and navigation bars. ` +
         `Wrap the WebView in a FrameLayout that takes the system-bar insets ` +
         `as padding — the frame at the end of onCreate in ${where} — or set ` +
@@ -1632,8 +1688,8 @@ export function ownActivityLosses(
     out.push(
       `your android/…/MainActivity.kt never asks the page about Back ` +
         `(window.__aioBack), so onBackButton handlers from aio/air never run ` +
-        `and Back always does Android's default. Copy onBackPressed and ` +
-        `defaultBack from ${where}.`,
+        `and Back always does Android's default. Copy the "back" callback, its ` +
+        `addCallback line in onCreate, and defaultBack from ${where}.`,
     );
   }
   if (opts.splash && !/AioSplash\.show\s*\(/.test(sources)) {
@@ -1672,6 +1728,31 @@ export function ownActivityRefusal(
     `android/…/MainActivity.kt drops ${count(losses.length, "thing")} the ` +
     `template's activity does (above). Fix the overlay; without "strict" ` +
     `the same build only warns.`;
+}
+
+/** An app's own activity that still takes Back by overriding
+ *  `onBackPressed`, with no dispatcher callback. From targetSdk 36 (the
+ *  template's since 1.0.28, Google Play's floor for updates since 2026-08-31)
+ *  Android never calls `onBackPressed`: Back would close the app without
+ *  asking the page. Such a build opts its activity out of predictive back
+ *  (`android:enableOnBackInvokedCallback="false"`, still honoured by
+ *  Android 16) so Back behaves as it did, and says so. Pure. */
+export function legacyBackOverride(sources: string): boolean {
+  return /override\s+fun\s+onBackPressed\s*\(/.test(sources) &&
+    !/OnBackPressedCallback|OnBackInvokedCallback/.test(sources);
+}
+
+/** Opt the template's activity out of predictive back — see
+ *  {@link legacyBackOverride}. Null when the manifest has no such activity
+ *  tag (an app's own manifest: its own to shape). Pure. */
+export function _optOutPredictiveBack(manifest: string): string | null {
+  const tag = /<activity\b(?=[^>]*android:name="aio\.app\.MainActivity")/;
+  if (!tag.test(manifest)) return null;
+  if (manifest.includes("android:enableOnBackInvokedCallback")) return manifest;
+  return manifest.replace(
+    tag,
+    '<activity android:enableOnBackInvokedCallback="false"',
+  );
 }
 
 /** `fitsSystemWindows` turned ON in XML — the layout attribute
@@ -1715,6 +1796,7 @@ async function _applyDevUrl(
 ): Promise<void> {
   const actPath = join(androidDir, MAIN_ACTIVITY);
   const safeUrl = safeDevUrl(devUrl);
+  const literal = _devUrlLiteral(devUrl);
   const act = await Deno.readTextFile(actPath);
   const anchor =
     'loadUrl("https://appassets.androidplatform.net/assets/index.html")';
@@ -1741,7 +1823,7 @@ async function _applyDevUrl(
   // dev server's pages in the WebView.
   await Deno.writeTextFile(
     actPath,
-    act.replace(anchor, () => `loadUrl("${safeUrl}")`),
+    act.replace(anchor, () => `loadUrl(${literal})`),
   );
   // Cleartext is NOT patched in here — see `_cleartextAttr`, which decides it
   // for the dev build and the remote client alike, at placeholder time.

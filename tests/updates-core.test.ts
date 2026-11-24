@@ -245,6 +245,29 @@ Deno.test("data gate: a persistence schema downgrade is blocked", () => {
   assert(v.blockers[0]!.includes("persistence schema"));
 });
 
+Deno.test("data gate: a store-format change with NO store open migrates nothing", () => {
+  // `schema` is the build's constant even when the app persists nothing: a
+  // bump read as "migrates your data — backup taken" (and "NO backup can be
+  // taken") for an app with no data, and a downgrade blocked it for good.
+  const none = { schema: 3, cells: {}, store: false };
+  assertEquals(dataCompatibility(none, contract({}, 4)), {
+    ok: true,
+    migrates: false,
+    blockers: [],
+    warnings: [],
+  });
+  assertEquals(dataCompatibility(none, contract({}, 2)).ok, true);
+  // With a store, unchanged: a bump migrates it, a downgrade is blocked.
+  assertEquals(
+    dataCompatibility({ schema: 3, cells: {} }, contract({}, 4)).migrates,
+    true,
+  );
+  assertEquals(
+    dataCompatibility({ ...none, store: true }, contract({}, 4)).migrates,
+    true,
+  );
+});
+
 Deno.test("data gate: a removed cell warns but does not block", () => {
   // The rows are not deleted — they stop being read. That is the author's
   // deliberate choice, so it is said out loud rather than refused.

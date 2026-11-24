@@ -72,8 +72,13 @@ Deno.test("a confirmed op leaves the client's op log — sustained churn does no
     [],
     "nothing is pending — every op was acked",
   );
+  // The tab's `seen` mark stays after its last op leaves (so a twin cannot
+  // resurrect a refused call — twin-tab-refused-stays-refused.test.ts) and
+  // holds the tab's op counter: "50" → "500" is one more digit, logarithmic.
+  // Any per-op growth would be hundreds of bytes here.
+  const digits = String(500).length - String(50).length;
   assert(
-    after500 <= after50,
+    after500 <= after50 + digits,
     `the op log must not grow with acked ops: ${after50}B after 50 ops, ` +
       `${after500}B after 500. At this rate the origin's storage quota ends ` +
       `the offline queue outright, silently.`,

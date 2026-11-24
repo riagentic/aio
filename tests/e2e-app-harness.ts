@@ -44,6 +44,17 @@ export async function makeApp(
   return dir;
 }
 
+/** Pin the app's deno.json version (three parts = verbatim) BEFORE a build
+ *  that will be shipped as `version`. A scaffold declares `"0.1"`, and outside
+ *  a git work tree (makeApp makes none) that builds as `0.1.0-nogit.<hash>` —
+ *  which `shipApp` rightly refuses to sign as `0.1.0`. */
+export async function pinVersion(dir: string, version: string): Promise<void> {
+  const path = join(dir, "deno.json");
+  const cfg = JSON.parse(await Deno.readTextFile(path));
+  cfg.version = version;
+  await Deno.writeTextFile(path, JSON.stringify(cfg, null, 2));
+}
+
 /** Is this the compiled binary a FLEET build placed in dist/? Placed names
  *  carry THE build version (`app-0.1.7`, `app-0.1.0-nogit.9f3ac2b1`), so
  *  "has no dot" — the rule for a builder's unversioned output in the project

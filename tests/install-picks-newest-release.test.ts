@@ -53,6 +53,9 @@ const SAMPLE = [
   "v1.0.0-RC1",
   "v1.0.24-beta",
   "v1.0.9-beta",
+  "v1.0.27-beta",
+  "v1.0.28-beta",
+  "v1.0.28", // the final: no suffix after a beta line
   "v1.2.3+build1",
   "v1.2.3",
   "v1.2.3-rc.1+abc",

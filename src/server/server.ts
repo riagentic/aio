@@ -743,8 +743,10 @@ export function createServer(config: ServerConfig): ServerHandle {
           `A wildcard captures everything after it, so anything written after ` +
           `the "*" can never be matched: this pattern would answer requests it ` +
           `does not describe. Use "${
-            key.split("/").slice(0, star + 1).join("/")
-          }" and branch inside the handler.`,
+            // aio-ok: path-split — a route pattern
+            key.split("/").slice(0, star + 1).join(
+              "/",
+            )}" and branch inside the handler.`,
       );
     }
     // A `?` or `#` in a key can never match: the matcher compares

@@ -1,4 +1,4 @@
-# Road to 1.0.0-final
+# aio 1.x — final release and maintenance
 
 Shipped work: `CHANGELOG.md`. Field reports: `feedback/resolved.md`,
 `feedback/refused.md`. Needs a major: `untracked/v2.md`. This file holds only
@@ -6,25 +6,24 @@ what is OPEN, what is DECIDED (so it is not argued again), and measured facts.
 
 ## 1. State
 
-- Current release: 1.0.27-beta (2026-11-11, tagged and pushed together with
-  1.0.26-beta). 1.0.26-beta (2026-10-27): the bughunter round, the aipro §6–§12
-  and aio-launcher field reports, happy-dom 21, the launchd stop race.
-  1.0.27-beta (2026-10-30): `_runPhases` split into `boot-*.ts`, origin's CI
-  workflow merged. Its off-box proof rows stay at the 1.0.26 commits: five full
-  Windows runs each hit a different load-only red (each passes alone; all but
-  one fixed). Open: `local-peer-lockdown-e2e` on a loaded Windows VM — the pipe
-  client's 2 s busy bound (`PIPE_BUSY_WAIT_MS`) ran out during the test's
-  connection burst; and Defender's ML flags the suite's fake-program stub
-  (`tests/fake-program-helper.ts`) now and then — the lab VM needs an exclusion
-  for its lab folder.
-- Surface frozen since 2026-09-04: additive only, bugfix-only through beta.
-  1.0.0 = a date, once releases have been boring for several weeks — the owner's
-  call.
+- Current release: 1.0.28 — the FINAL release of aio (owner, 2026-11-23); the
+  README labels it `v1.0.28-final`. Prepared and tagged locally, pushed by the
+  owner. From here: maintenance only (docs/basics/support.md); new work goes to
+  aio-rs. 1.0.27-beta's two open Windows items are closed in 1.0.28: the pipe
+  busy bound (16 spare instances, a 10 s wait — `PIPE_BUSY_WAIT_MS`), and the
+  lab VM's Defender exclusion for its lab folder (set on the VM, not code).
+- Surface frozen since 2026-09-04 for the whole 1.x line: additive only; in
+  maintenance, fixes only.
 - Compatibility rule (owner, 2026-10-10): never flip a default; a green build
   stays green; an app upgrades with `am pin` + `am fix` and no manual edits. The
   better-but-breaking behaviour ships as an opt-in; its default flip goes to
   `untracked/v2.md`.
 - Say "closed as far as v1 allows", never "all fixed" or "bug-free".
+
+- Going final (owner, 2026-11-13): the next stable closes the beta line and aio
+  moves to maintenance — fixes and platform upkeep only, new work goes to
+  aio-rs. Policy: docs/basics/support.md. Owner, 2026-11-23: straight to
+  `1.0.28` (no rc) once the boxes under "Going final" in §4 are closed.
 
 ## 2. Standing policy
 
@@ -149,6 +148,75 @@ and needed no owner is built and in `CHANGELOG.md`; what would break an app is
 in `untracked/v2.md` §65–§73. What is left needs a decision, a person, hardware,
 or is small and known.
 
+### Going final (2026-11-13)
+
+- [ ] Android API 36 (Google Play's floor for updates since 2026-08-31; 35 could
+      no longer publish an update): template moved to `compileSdk`/`targetSdk`
+      36 on AGP 8.13.2, Back through an `OnBackPressedCallback` (36 never calls
+      `onBackPressed`), an own activity that still overrides it is opted out of
+      predictive back and warned. Unit-tested only — this machine has no Android
+      SDK. Before the rc: `deno task test:android` on the API 35 and 36
+      emulators and the phone (Back with and without an `onBackButton` handler,
+      Back out of the app, the client APK's Back to the connect page), and
+      record both rows.
+- [ ] Electron 44.9.3 → 44.11.1 (patch, same major): `test:electron` and
+      `test:build` on the release commit.
+- [x] `untracked/v2.md` and `feedback/` are not on the workstation of 2026-11-13
+      (both gitignored): copy them back from the machine that has them — v2.md
+      is design input for aio-rs now, and the goal "the latest two field reports
+      carry no P1/P2" cannot be checked without feedback/. Both are on the
+      workstation again (2026-11-23).
+- [ ] The release gates on the rc commit: `check:release --require-proof`,
+      `soak:72h` (the recorded one is at a commit in no tagged history), `lab`
+      (needs docker/podman).
+- [ ] Proof rows still never recorded: `ios route` (needs
+      `sudo npx playwright install-deps webkit` here),
+      `windows (real
+      hardware)`. Record them, or leave them named as
+      unproven in docs/basics/support.md — the stable does not claim them.
+
+- [x] Bug-hunt rounds 1–6 (2026-11-13/14, branch `final-prep`): 54 real bugs
+      across state, sync, db, SSR/hydration, kit, harness, build cache, updater,
+      PWA/service worker, desktop, discovery, auth, diagnostics, config, am/aiol
+      and onboarding — each fixed with a test that failed before (CHANGELOG
+      "Unreleased"). Areas that came back clean: the 1.0.27 boot split,
+      HTTP/WS/auth transport, visible/access/forUser filtering. Left as decided
+      (low value, behaviour change): compat `useEffect` update ORDER
+      (parent-first, React runs child cleanups first).
+- [x] Bug-hunt round 7 (2026-11-14): amui (5), mobile templates (6),
+      Windows/macOS paths (4), multi-client concurrency (1 false warning —
+      ~1,500 seeded randomized rounds over real servers, forUser, backpressure,
+      CRDT and crash recovery found no divergence, loss or hang).
+- [ ] Device/VM checks the round left (owner): `test:android` on API 35/36 + the
+      phone (Back via OnBackPressedCallback, subframe navigation stays in the
+      frame, a second camera request is denied); an Xcode build of the
+      ios-client (a self-signed server now shows "untrusted"; check whether
+      recent iOS reports it as -1200, which still reads "unreachable").
+      Windows-only suspects, unproven on Linux: an ELEVATED app vs a
+      non-elevated am (PIPE_SDDL OW/SY, app.key DACL — ACCESS_DENIED?); a
+      symlinked versioned install launched in another case (`versionedInstall`
+      compares realPath case-sensitively); Start-Process
+      `-FilePath`/`-RedirectStandardOutput` are not LiteralPath (a path with
+      `[`/`]`); AUMID of a >128-unit title cut at a surrogate (TS keeps a lone
+      surrogate, the stub's format.rs gives U+FFFD).
+- [x] Bug-hunt round 8 (2026-11-14): kit (Tabs disabled stop, Modal initial
+      focus, empty Pagination), React compat vs real React 19 (set-state during
+      render, Object.is setter, ref cleanups, deps shape, island JSX props),
+      workers (transactional return lacked its writes, a self-exiting worker
+      hung callers, crash during close), crash recovery (byte-level fault
+      injection found no lost/duplicated/ghost write; two edge bugs: quarantine
+      pruned under a backwards clock, legacy Kv retry).
+- [x] Decide: compat `useEffect` deps of ANOTHER LENGTH count as changed (`[2]`
+      → `[]` re-runs); React compares only the shared prefix. Decided: kept as
+      is (one compare rule with useMemo), documented in docs/ui/react.md.
+- [x] Gate gap: `check:home-clean` did not flag `~/.test-app-modes` (a test app
+      home left by a bare `deno test tests/app-modes.test.ts` without
+      AIO_APPS_DIR) — find why its content signature missed it. Cause: the gate
+      matched only name shapes; the content signature ran only as the runner's
+      before/after diff, so a home left outside a run counted as "already
+      there". Now an aio home named after a test's literal `appId` is a stray
+      (`testIdHomes()`, in `homeStrays()` too; `~/.aio` and `ex-*` excluded).
+
 ### Owner decides (each has a recommendation)
 
 - [x] A refused kit Checkbox/Switch/Input keeps the user's pick (memo-skipped;
@@ -207,7 +275,9 @@ or is small and known.
 - [x] `scripts/proof.ts --require-current` as a release gate (report-only
       today). A Windows CI job (YAML in the audit worker's notes; cannot be
       proven without a push; `continue-on-error`). Done 2026-10-24 (R9):
-      `check:release --require-proof`; ci.yml `test-windows`.
+      `check:release --require-proof`; ci.yml `test-windows` — REMOVED again by
+      the tests-only workflow (`ba85c57d`, 1.0.27): CI is Linux only; the
+      Windows suite runs by hand on the VM (proof row `windows (native suite)`).
 - [x] Windows: taskbar pins after the AppUserModelID change (pin a 1.0.19
       window, upgrade, start: does the window join the pin?). `am kill --json`
       there: 1.0.20 adds `"how"`, asks first (app exit 0, was 1), and can say

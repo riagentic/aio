@@ -11,7 +11,7 @@
 // printed "signature changed / BREAKING", so the alarm was usually noise and
 // the way past it — regenerating — is the one move that erases the record.
 //
-// From the first beta the surface is frozen until 1.0, and `update:api`
+// From the first beta the surface is frozen for the whole 1.x line, and `update:api`
 // refuses to absorb a breaking diff without `--allow-break="<why>"`.
 //
 // Rules enforced beyond the diff:
@@ -839,7 +839,7 @@ async function buildSnapshot(): Promise<{
   return {
     snapshot: {
       $comment:
-        'Public API surface lock (roadmap A2). Regenerate DELIBERATELY with `deno task update:api` — any diff here is a surface change and must be intentional. sig = digest of the normalized declaration; a changed sig means the symbol\'s signature changed. members = per-member digests (`opt:`/`req:` + hash), so ADDING an optional key reads as additive while removing or reshaping one reads as BREAKING; parameters are keyed by position. From the first beta the surface is frozen until 1.0 and `update:api` REFUSES a breaking diff without `--allow-break="<why>"`.',
+        'Public API surface lock (roadmap A2). Regenerate DELIBERATELY with `deno task update:api` — any diff here is a surface change and must be intentional. sig = digest of the normalized declaration; a changed sig means the symbol\'s signature changed. members = per-member digests (`opt:`/`req:` + hash), so ADDING an optional key reads as additive while removing or reshaping one reads as BREAKING; parameters are keyed by position. From the first beta the surface is frozen for the whole 1.x line and `update:api` REFUSES a breaking diff without `--allow-break="<why>"`.',
       entries,
     },
     violations,

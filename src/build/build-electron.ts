@@ -9,6 +9,7 @@ import { basename, dirname, join, resolve } from "@std/path";
 import {
   chmodIfSupported,
   copyDir,
+  ensureAppimageRuntime,
   ensureAppimagetool,
   formatMb,
   misplacedIconHint,
@@ -553,7 +554,8 @@ async function _packageLinux(
     `${binaryName}-${arch}.AppImage`,
   );
   console.log(`packaging...`);
-  if (!await runAppimagetool(toolPath, appDir, appImageOut, arch)) {
+  const runtime = await ensureAppimageRuntime(arch, toolCacheDir());
+  if (!await runAppimagetool(toolPath, appDir, appImageOut, arch, runtime)) {
     console.error(`${NO} appimagetool failed`);
     Deno.exit(1);
   }

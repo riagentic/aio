@@ -51,16 +51,19 @@ export function tabViews() {
     }
   };
   /** Bring tab `i`'s cache up to date and fire the events it missed — or,
-   *  `quiet`, only the cache (the events still to come). */
-  const deliver = (i: number, quiet = false): void => {
+   *  `quiet`, only the cache (the events still to come); with `max`, only the
+   *  next `max` of them (the rest arrive on a later call). */
+  const deliver = (i: number, quiet = false, max = Infinity): void => {
     if (dead.has(i)) return;
     as(i, () => {
       caches[i] = new Map(store);
       if (quiet) return;
       // A listener's own write lands in the log too: read to its end.
-      for (; cursor[i]! < log.length; cursor[i]!++) {
+      for (let fired = 0; cursor[i]! < log.length; cursor[i]!++) {
         const { by, ...e } = log[cursor[i]!]!;
-        if (by !== i) { for (const f of heard[i]!) f(e); }
+        if (by === i) continue;
+        if (fired++ === max) break; // left for the next call
+        for (const f of heard[i]!) f(e);
       }
     });
   };
@@ -68,8 +71,13 @@ export function tabViews() {
     deliver,
     kill: (i: number) => void dead.add(i),
     /** A new tab's queue storage, as that tab sees localStorage. A `fresh`
-     *  tab is delivered to before every storage call: one shared store. */
-    open(prefix: string, fresh = false): { idx: number; s: OpBufferStorage } {
+     *  tab is delivered to before every storage call: one shared store.
+     *  `make` builds the storage (default: the localStorage queue). */
+    open(
+      prefix: string,
+      fresh = false,
+      make: (prefix: string) => OpBufferStorage = createLocalStorageOpStorage,
+    ): { idx: number; s: OpBufferStorage } {
       const idx = caches.push(new Map(store)) - 1;
       heard.push([]);
       cursor.push(log.length);
@@ -79,7 +87,7 @@ export function tabViews() {
         type === "storage" && heard[idx]!.push(f);
       let s: OpBufferStorage;
       try {
-        s = as(idx, () => createLocalStorageOpStorage(prefix));
+        s = as(idx, () => make(prefix));
       } finally {
         g.addEventListener = real;
       }

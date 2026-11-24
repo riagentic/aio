@@ -23,7 +23,11 @@
 // ── Command imports ────────────────────────────────────────
 
 import { fromFileUrl, resolve } from "@std/path";
-import { instanceAppsDir, instanceNameError } from "./server/app-dirs.ts";
+import {
+  instanceAppsDir,
+  instanceNameError,
+  instanceNameWarning,
+} from "./server/app-dirs.ts";
 import { freshHome } from "./am/am-instance.ts";
 import {
   cmdInstances,
@@ -84,7 +88,7 @@ import {
 } from "./am/am-cmd-state.ts";
 
 import type { CmdHandler } from "./am/am-types.ts";
-import { detectMode, outError } from "./am/am-output.ts";
+import { detectMode, outError, sayErr } from "./am/am-output.ts";
 import { cmdInstalled, cmdRemove, cmdUpgrade } from "./am/am-cmd-remove.ts";
 import { cmdBackup, cmdData, cmdRestore } from "./am/am-cmd-data.ts";
 import { cmdPin } from "./am/am-cmd-pin.ts";
@@ -395,6 +399,8 @@ async function main(): Promise<void> {
       outError(bad, detectMode(flags));
       Deno.exit(1);
     }
+    const nameWarning = instanceNameWarning(flags.instance);
+    if (nameWarning) sayErr(`warning: ${nameWarning}`);
     const wanted = instanceAppsDir(flags.instance);
     const explicit = Deno.env.get("AIO_APPS_DIR");
     if (!explicit) {

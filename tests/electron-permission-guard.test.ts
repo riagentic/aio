@@ -21,6 +21,11 @@ import { testDisplayEnv } from "../src/testing/test-display.ts";
 import type { ElectronPermissions } from "../src/server/aio-types.ts";
 import { ELECTRON_PERMISSIONS } from "../src/server/config.ts";
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
+import {
+  ELECTRON_BIN,
+  ELECTRON_MISSING,
+  electronTypesPath,
+} from "./electron-test-runtime.ts";
 
 type Req = (
   wc: unknown,
@@ -378,13 +383,10 @@ Deno.test("permissions: the accepted names are exactly the installed Electron's"
   let dts: string;
   try {
     dts = await Deno.readTextFile(
-      join(
-        Deno.realPathSync("node_modules/.bin/electron"),
-        "..",
-        "electron.d.ts",
-      ),
+      await electronTypesPath(),
     );
-  } catch {
+  } catch (e) {
+    if (Deno.env.get("ELECTRON_E2E")) throw e; // opted in: a red, not a skip
     return void await t.step({
       name: "Electron not installed",
       ignore: true,
@@ -399,12 +401,11 @@ Deno.test("permissions: the accepted names are exactly the installed Electron's"
   assertEquals([...ELECTRON_PERMISSIONS].sort(), names.sort());
 });
 
-const ELECTRON_BIN = "node_modules/.bin/electron";
 function e2eSkip(): string | null {
   try {
     Deno.statSync(ELECTRON_BIN);
   } catch {
-    return "Electron not installed";
+    return ELECTRON_MISSING;
   }
   if (!Deno.env.get("ELECTRON_E2E")) return "set ELECTRON_E2E=1 to run";
   if (!testDisplayEnv().DISPLAY) return "no nested test display";

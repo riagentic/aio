@@ -239,7 +239,7 @@ Deno.test({
 
 Deno.test("pipe burst: the bounds are numbers a reader can rely on", () => {
   assert(PIPE_SPARE_INSTANCES >= 2 && PIPE_SPARE_INSTANCES <= 16);
-  assertEquals(PIPE_BUSY_WAIT_MS, 2000);
+  assertEquals(PIPE_BUSY_WAIT_MS, 10_000);
 });
 
 Deno.test({

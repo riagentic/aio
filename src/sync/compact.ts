@@ -226,6 +226,20 @@ export const SYNC_SCHEMA: string[] = [
     server_ts INTEGER NOT NULL DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS idx_sync_compacted_at
     ON sync_compacted_ids(compacted_at)`,
+  // Ops the server REFUSED, with the reason it gave (`refuseIfRefusedBefore`,
+  // server-handler.ts): a resend after a restart is refused again, never
+  // applied. `at`: the moment the record's window is measured from — swept
+  // `tombstoneWindowMs` (the cell's, as it is at the sweep) after it. `door`:
+  // refused at the door (an unknown cell, access, quarantine, clock drift) —
+  // what any connected client can cause, so their number is capped. A new
+  // table: `IF NOT EXISTS` adds it to an existing database on its next boot,
+  // and an older build never reads it.
+  `CREATE TABLE IF NOT EXISTS sync_refusals (
+    id TEXT PRIMARY KEY, cell TEXT NOT NULL, reason TEXT NOT NULL,
+    at INTEGER NOT NULL, door INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE INDEX IF NOT EXISTS idx_sync_refusals_at ON sync_refusals(at)`,
+  `CREATE INDEX IF NOT EXISTS idx_sync_refusals_cell_at
+    ON sync_refusals(cell, at)`,
 ];
 
 /** Schema changes for databases created by an EARLIER aio.

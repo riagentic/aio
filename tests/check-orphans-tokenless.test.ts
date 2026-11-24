@@ -333,3 +333,32 @@ Deno.test("check-orphans: an aio-preload-* dir in the temp dir is some app's win
     await dropTempDir(root);
   }
 });
+
+Deno.test("check-orphans: aio-rs's socket dirs (aio-rt, aio-rt-<uid>) are never counted, swept or charged to a run", async () => {
+  // aio-rs, built on the same machines, keeps its sockets in
+  // `<runtime base>/aio-rt/<id>-<hash>/`. A full check that an aio-rs run
+  // overlapped went red on it ("appeared … left behind"), and `--clean`
+  // would have removed a live app's sockets once the dir was old.
+  const root = await tempDir("orphans-aio-rs-");
+  const rt = join(root, "aio-rt");
+  const rtUid = join(root, "aio-rt-1000");
+  const ours = join(root, "aio-leftover-0001");
+  for (const d of [join(rt, "app-0a1b2c3d"), rtUid, ours]) {
+    await Deno.mkdir(d, { recursive: true });
+  }
+  for (const d of [rt, rtUid, ours]) await Deno.utime(d, OLD, OLD);
+  try {
+    // The end of a run that began with none of them.
+    await Deno.mkdir(join(root, ".aio"), { recursive: true });
+    await Deno.writeTextFile(join(root, ".aio/lock-dirs-baseline.json"), "[]");
+    const end = await run(root);
+    assert(!end.text.includes("aio-rt"), end.text);
+    const cleaned = await run(root, "--clean");
+    assertEquals(await exists(join(rt, "app-0a1b2c3d")), true, cleaned.text);
+    assertEquals(await exists(rtUid), true, cleaned.text);
+    // …while the sweep did look: an aio dir beside them is aio's, and goes.
+    assertEquals(await exists(ours), false, cleaned.text);
+  } finally {
+    await dropTempDir(root);
+  }
+});

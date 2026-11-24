@@ -22,11 +22,23 @@ type Timers = {
   clearInterval: (h: never) => void;
 };
 
+/** How a program waits: the virtual clock advances `ms`; the real one waits
+ *  until the program has seen `n` events (bounded), because a fixed real wait
+ *  is a guess about load — at idle priority on a busy laptop the second tick
+ *  of a 40 ms interval was not in by 100 ms. The ORDER, which is the claim,
+ *  does not depend on how late the events come. */
+type Wait = (ms: number, n: number, out: string[]) => Promise<void>;
+
+const realWait: Wait = async (ms, n, out) => {
+  const deadline = Date.now() + Math.max(ms, 5_000);
+  await new Promise((r) => setTimeout(r, ms));
+  while (out.length < n && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
+};
+
 /** One timer program, run on any timer host — the differential's two sides. */
-async function program(
-  t: Timers,
-  wait: (ms: number) => Promise<void>,
-): Promise<string> {
+async function program(t: Timers, wait: Wait): Promise<string> {
   const out: string[] = [];
   // The interval is armed FIRST, so it is ahead of T100 in any queue that
   // keeps a repeat in place. On the real clock its repeat is due at
@@ -35,16 +47,13 @@ async function program(
   // lines — so T100 wins the tie every time (measured 20/20).
   const iv = t.setInterval(() => out.push("I"), 50);
   t.setTimeout(() => out.push("T100"), 100);
-  await wait(120);
+  await wait(120, 3, out);
   t.clearInterval(iv as never);
   return out.join(" ");
 }
 
 Deno.test("virtual clock: an interval's repeat loses a tie, as a real setInterval does", async () => {
-  const real = await program(
-    globalThis as unknown as Timers,
-    (ms) => new Promise((r) => setTimeout(r, ms)),
-  );
+  const real = await program(globalThis as unknown as Timers, realWait);
   const v = createVirtualTimers(0);
   const virtual = await program(v as unknown as Timers, (ms) => v.advance(ms));
   // The platform is the reference, not a hand-written expectation.
@@ -56,26 +65,20 @@ Deno.test("virtual clock: an interval's repeat loses a tie, as a real setInterva
 // list re-inserts it in a `finally`), so a timer the callback itself arms for
 // the repeat's instant is ahead of it. Re-queued before the callback, the
 // repeat won that tie: "I1 I2 T" here, "I1 T I2" on the real clock (20/20).
-async function armedInside(
-  t: Timers,
-  wait: (ms: number) => Promise<void>,
-): Promise<string> {
+async function armedInside(t: Timers, wait: Wait): Promise<string> {
   const out: string[] = [];
   let n = 0;
   const iv = t.setInterval(() => {
     out.push(`I${++n}`);
     if (n === 1) t.setTimeout(() => out.push("T"), 40);
   }, 40);
-  await wait(100);
+  await wait(100, 3, out);
   t.clearInterval(iv as never);
   return out.join(" ");
 }
 
 Deno.test("virtual clock: a timer a callback arms for its own repeat's instant fires first, as on the real clock", async () => {
-  const real = await armedInside(
-    globalThis as unknown as Timers,
-    (ms) => new Promise((r) => setTimeout(r, ms)),
-  );
+  const real = await armedInside(globalThis as unknown as Timers, realWait);
   const v = createVirtualTimers(0);
   const virtual = await armedInside(
     v as unknown as Timers,

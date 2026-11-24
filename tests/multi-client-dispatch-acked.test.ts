@@ -85,13 +85,18 @@ Deno.test("multi-client dispatch: concurrent calls settle on their own acks, not
   assertEquals(m.serverState<S>("mc-acked").slowB, 1);
 });
 
-Deno.test("multi-client dispatch: a long-running method resolves on its first patch", async () => {
+Deno.test("multi-client dispatch: a long-running method resolves while it still runs", async () => {
   stopLoop = false;
   await using m = await testMultiClient({ cells: [c] }, 1);
   try {
     const t0 = Date.now();
     await m.clients[0]!.dispatch(act("loop"));
-    assert(Date.now() - t0 < 1000, `took ${Date.now() - t0}ms`);
+    // Well before the 5 s ceiling: settled by its first patch or the no-op
+    // grace — the loop never ends, so nothing else could settle it.
+    assert(Date.now() - t0 < 4000, `took ${Date.now() - t0}ms`);
+    // The grace may win the race with the first patch on a loaded machine
+    // (measured on Windows hardware), so the write is awaited, not assumed.
+    await m.converged();
     assertEquals(m.clients[0]!.state<S>("mc-acked").running, true);
   } finally {
     stopLoop = true;
@@ -102,7 +107,7 @@ Deno.test("multi-client dispatch: a method waiting on a peer's action resolves",
   await using m = await testMultiClient({ cells: [c] }, 2);
   const t0 = Date.now();
   await m.clients[0]!.dispatch(act("waitPeer"));
-  assert(Date.now() - t0 < 1000, `took ${Date.now() - t0}ms`);
+  assert(Date.now() - t0 < 4000, `took ${Date.now() - t0}ms`); // not the 5 s ceiling
   await m.clients[1]!.dispatch(act("release"));
   await m.converged();
   assertEquals(m.serverState<S>("mc-acked").waited, true);

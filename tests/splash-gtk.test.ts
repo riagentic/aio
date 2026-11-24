@@ -341,6 +341,26 @@ async function moved() {
   return { first, before, after, old };
 }
 
+/** The six commonest colours of a pixel count, commonest first. */
+const top = (m: Map<string, number> | null) =>
+  m && [...m].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([c]) => c);
+
+/** `colours(b)` once `painted` holds of its commonest ones — or the last
+ *  look after 5 s, for the assertion to name. A window is mapped before it
+ *  is painted, and how long the paint takes is the box's load: a fixed
+ *  wait read a half-drawn dialog under the mutation gate's four workers. */
+async function paintedColours(
+  b: { x: number; y: number; w: number; h: number },
+  painted: (top: string[]) => boolean,
+): Promise<Map<string, number> | null> {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    const m = colours(b);
+    if (!m || painted(top(m)!) || Date.now() > deadline) return m;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
 async function dialogs() {
   const target = { x: 100, y: 100, width: 800, height: 600 };
   // The app's identity colours, as a start hands them (light: :77 has no
@@ -359,8 +379,13 @@ async function dialogs() {
   await within(p.shown, 5_000, "progress shown");
   const pw = await p.what;
   p.update(0.5, "Downloading Electron 9.9.9 — first start only · 46 / 92 MB");
-  await settle();
-  const seen = colours(box(pw));
+  const bg = colors.light.background;
+  const seen = await paintedColours(
+    box(pw),
+    (t) =>
+      t[0] === bg && t.includes(colors.light.bar) &&
+      t.includes(colors.light.track),
+  );
   // Its one button, Cancel, cancels.
   let cancelled = false;
   p.cancelled.then(() => (cancelled = true));
@@ -371,14 +396,13 @@ async function dialogs() {
   const b = await dialogBackend({ target, colors });
   const bp = b && await b.progress("Notes", "Getting Notes ready");
   bp?.update(0.5, "x");
-  await settle();
   // A corner of it, centred on 500,400 at the first one's size.
-  const viaBackend = colours({
+  const viaBackend = await paintedColours({
     x: 500 - Math.floor(box(pw).w / 2) + 4,
     y: 400 - Math.floor(box(pw).h / 2) + 4,
     w: 8,
     h: 8,
-  });
+  }, (t) => t[0] === bg);
   await bp?.close();
   const answers: number[] = [];
   const asked: ReturnType<typeof box>[] = [];
@@ -393,14 +417,12 @@ async function dialogs() {
     await within(q.shown, 5_000, "ask shown");
     asked.push(box(await q.what));
     if (i === 2) {
-      await settle(); // shown is mapped; its first paint follows
-      askSeen = colours(asked.at(-1)!);
+      // shown is mapped; its first paint follows
+      askSeen = await paintedColours(asked.at(-1)!, (t) => t[0] === bg);
     }
     q.click(i);
     answers.push(await within(q.answer, 5_000, "answer"));
   }
-  const top = (m: Map<string, number> | null) =>
-    m && [...m].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([c]) => c);
   return {
     progress: box(pw),
     asked,

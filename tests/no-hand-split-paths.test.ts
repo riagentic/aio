@@ -1,4 +1,4 @@
-// Ratchet: no OS path is split on `/` by hand in src/.
+// Ratchet: no OS path is split on `/` by hand in src/ or amui/src/.
 //
 // A Windows path has no `/`. "Everything before the last `/`" is then the whole
 // path, and "after the last `/`" is the whole path too: the dev server's import
@@ -11,8 +11,12 @@
 //
 // Not scanned: src/air, src/browser and src/ui — the browser runtime, which
 // only ever sees URLs and routes (the boundary matrix keeps server code out).
+// amui is scanned whole: its UI shows the OS paths its server sends — amui
+// named a started project by its whole Windows path ("started C:\…\proj").
+// The `${…}` of a template literal is code too: the dev server's "changed"
+// warnings cut a file name that way, out of sight of the old scan.
 import { assertEquals } from "@std/assert";
-import { codeMatches } from "../aiol/scan.ts";
+import { codeMaskDeep } from "../aiol/fixes.ts";
 
 /** The hand splits: cut at the last `/` by regex, `lastIndexOf`/`indexOf` of
  *  `/`, `split("/")`, and a prefix/suffix test that glues on a `/`. */
@@ -25,7 +29,9 @@ const BROWSER_ONLY = /^src\/(air|browser|ui)\//;
 function unmarked(src: string): number[] {
   const lines = src.split("\n");
   const out: number[] = [];
-  for (const m of codeMatches(src, HAND)) {
+  const mask = codeMaskDeep(src);
+  for (const m of src.matchAll(HAND)) {
+    if (mask[m.index!] !== 1) continue;
     const n = src.slice(0, m.index).split("\n").length;
     if (MARK.test(lines[n - 1]!) || MARK.test(lines[n - 2] ?? "")) continue;
     out.push(n);
@@ -49,8 +55,10 @@ Deno.test("path splits: every hand-made shape is seen; prose, strings and marked
     "// aio-ok: path-split —", // 12 (no reason)
     'const bare = p.split("/");', // 13
     "const fine = dirname(p);", // 14
+    'const msg = `${p.split("/").pop()} changed`;', // 15
+    'const txt = `p.split("/")`;', // 16
   ].join("\n");
-  assertEquals(unmarked(src), [1, 2, 3, 4, 5, 6, 13]);
+  assertEquals(unmarked(src), [1, 2, 3, 4, 5, 6, 13, 15]);
 });
 
 function* sources(dir: string): Generator<string> {
@@ -61,10 +69,10 @@ function* sources(dir: string): Generator<string> {
   }
 }
 
-Deno.test("src: no OS path is split on `/` by hand", () => {
+Deno.test("src, amui: no OS path is split on `/` by hand", () => {
   const found: string[] = [];
   const read: string[] = [];
-  for (const path of [...sources("src")].sort()) {
+  for (const path of [...sources("src"), ...sources("amui/src")].sort()) {
     if (BROWSER_ONLY.test(path)) continue;
     read.push(path);
     for (const n of unmarked(Deno.readTextFileSync(path))) {
@@ -73,7 +81,11 @@ Deno.test("src: no OS path is split on `/` by hand", () => {
   }
   // The walk reached the trees that carry the risk.
   assertEquals(
-    ["src/server/graph-validator.ts", "src/build/build-compile.ts"]
+    [
+      "src/server/graph-validator.ts",
+      "src/build/build-compile.ts",
+      "amui/src/manager.ts",
+    ]
       .filter((p) => !read.includes(p)),
     [],
   );

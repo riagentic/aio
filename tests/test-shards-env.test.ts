@@ -49,11 +49,18 @@ Deno.test("shardEnv: every non-window shard gets its own XDG_RUNTIME_DIR and por
     Error,
     "no private XDG_RUNTIME_DIR",
   );
+  // A shard's own TMPDIR when it has one; none, and the inherited one stays.
+  assertEquals(
+    shardEnv(1, n, "/r", { home: "/h/1", realWindow: false, tmp: "/t/1" })
+      .TMPDIR,
+    "/t/1",
+  );
+  assertEquals("TMPDIR" in envs[1]!, false);
   // …and it is what the runner actually hands each shard.
   const src = await Deno.readTextFile(ROOT + "scripts/test-shards.ts");
   assert(
     src.includes(
-      "env: shardEnv(i, shards.length, runtime, { home, realWindow }),",
+      "env: shardEnv(i, shards.length, runtime, { home, realWindow, tmp }),",
     ),
     "scripts/test-shards.ts must spawn every shard with shardEnv(…)",
   );

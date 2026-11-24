@@ -16,10 +16,10 @@ reason to keep one (gated by `deno task check:docs`).
 **Nothing after alpha76 breaks.** The surface was frozen on 2026-09-04
 (`docs/basics/semver-policy.md`): an app that compiles and runs against
 v1.0.0-alpha76 compiles and runs against every later alpha, every beta, and
-1.0.0. The retirements in the alpha75 → alpha76 guide below were the last ones,
-and every guide from alpha77 on is a `## Retire` section and a list of what got
-better — never a migration you have to perform. If a later upgrade breaks your
-app, that is a bug in aio, not a step you missed.
+1.0.28 and its maintenance releases. The retirements in the alpha75 → alpha76
+guide below were the last ones, and every guide from alpha77 on is a `## Retire`
+section and a list of what got better — never a migration you have to perform.
+If a later upgrade breaks your app, that is a bug in aio, not a step you missed.
 
 ## Tests that can go red on an upgrade (1.0.9 → 1.0.20)
 
@@ -83,6 +83,11 @@ that can go red") and lists them in the order they would fail:
 - [1.0.26-beta → **1.0.27-beta**](from-1.0.26-beta-to-1.0.27-beta.md) — nothing
   to change in an app; the server boot is split into one module per phase, with
   no change in behaviour.
+- [1.0.27-beta → **1.0.28**](from-1.0.27-beta-to-1.0.28.md) — the final release,
+  then maintenance; nothing to change in an app. Android targets API 36,
+  Electron 44.11.5; a few misread inputs are warned or refused by name, and the
+  test harness is stricter (`pointer-events: none`, CSS-hidden components,
+  cookies).
 - [1.0.23-beta → **1.0.24-beta**](from-1.0.23-beta-to-1.0.24-beta.md) — nothing
   to change in an app; a few tests that passed for the wrong reason can go red
   (`ui.advance`, async predicates, `testComponent`).

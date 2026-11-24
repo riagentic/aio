@@ -85,12 +85,44 @@ export function instanceAppsDir(name: string): string {
 
 /** Why `name` cannot name an instance, or null. It becomes ONE directory
  *  segment: a separator nests or escapes, and `.`/`..` ARE escapes
- *  (`--instance=..` was the user's home). Pure. */
-export function instanceNameError(name: string): string | null {
+ *  (`--instance=..` was the user's home). A trailing `.` or space is refused
+ *  on Windows: Win32 strips both from a segment, so `--instance=agent1.` IS
+ *  `agent1`'s root there — two names, one world. Elsewhere it ran through
+ *  1.0.27 and holds that instance's data, so it is only warned
+ *  ({@link instanceNameWarning}). Pure over `os`. */
+export function instanceNameError(
+  name: string,
+  os: string = Deno.build.os,
+): string | null {
   return !name || /[\\/]/.test(name) || name === "." || name === ".."
     ? `--instance needs a simple name: --instance=agent1 ` +
       `(got ${JSON.stringify(name)})`
+    : os === "windows"
+    ? trailingNote(name, "")
     : null;
+}
+
+/** The warning for a name {@link instanceNameError} allows off Windows but
+ *  Windows would fold onto another, or null. Pure over `os` and the env. */
+export function instanceNameWarning(
+  name: string,
+  os: string = Deno.build.os,
+): string | null {
+  return os === "windows" || instanceNameError(name, os) ? null : trailingNote(
+    name,
+    ` It runs here, but Windows refuses it. To rename it, move ` +
+      `${instanceAppsDir(name)} to ` +
+      `${instanceAppsDir(name.replace(/[. ]+$/, "") || "agent1")}, then`,
+  );
+}
+
+function trailingNote(name: string, here: string): string | null {
+  if (!/[. ]$/.test(name)) return null;
+  const base = name.replace(/[. ]+$/, "");
+  return `--instance name ${JSON.stringify(name)} ends in ` +
+    `${name.endsWith(".") ? "'.'" : "a space"} — Windows drops it, so it ` +
+    `would be ${JSON.stringify(base)}'s instance.${here}\n` +
+    `  fix: --instance=${base || "agent1"}`;
 }
 
 /** The instance whose apps root is `dir` (`~/.aio-instances/<name>`), or

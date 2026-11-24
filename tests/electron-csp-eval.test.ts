@@ -39,6 +39,7 @@ import {
 } from "../src/server/security-headers.ts";
 import { testDisplayEnv } from "../src/testing/test-display.ts";
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
+import { ELECTRON_BIN, ELECTRON_MISSING } from "./electron-test-runtime.ts";
 
 /** The policy a packaged window gets with no `security` block at all — the
  *  same two calls `aio-lifecycle.ts` makes before it templates the shell. */
@@ -107,13 +108,11 @@ async function* walk(dir: string): AsyncGenerator<string> {
 
 // ── the live half ────────────────────────────────────────────────────
 
-const ELECTRON_BIN = "node_modules/.bin/electron";
-
 function shouldSkip(): string | null {
   try {
     Deno.statSync(ELECTRON_BIN);
   } catch {
-    return "Electron not installed — run: deno task install:electron";
+    return ELECTRON_MISSING;
   }
   if (!Deno.env.get("DISPLAY") && !Deno.env.get("WAYLAND_DISPLAY")) {
     return "no display (set DISPLAY or WAYLAND_DISPLAY)";

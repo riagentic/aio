@@ -192,7 +192,10 @@ dist/
   shipped APK; the build warns when the derived id differs from the last build's
   (`dist/manifest.json` records it as `applicationId`; a dev APK,
   `--android-dev-url`, is recorded as `dev: true` and never compared with a
-  release one).
+  release one). An id segment must start with a letter, so a name that starts
+  with a digit cannot derive one (`3d-viewer` → `app.aio.3dviewer` is refused):
+  `am create 3d-viewer --client=android` writes
+  `"android": { "applicationId": "app.aio.a3dviewer" }` and says so.
 - **`title`** — this target's display name: what a person sees — the macOS
   `.app` and DMG volume, the Linux `.desktop` `Name=`, the Windows README, the
   generated icon monogram, the Android label — overriding deno.json `title`.
@@ -2024,33 +2027,44 @@ sw.js                  the offline cache
   a hash of all of them, answers from it first, serves the shell for a
   navigation the host has no file for (a reload on a client route, however deep)
   or cannot reach (offline) — loading the build from the deploy root, not from
-  the route's directory — and drops older builds' caches when it takes over. A
-  new build is a new `sw.js`, which is what makes a browser install it —
-  deploying the directory **is** the update. Every script, stylesheet and wasm
-  file is checked against its digest as it is cached (pages and images are not:
-  a host may rewrite those — an injected snippet, an image optimizer): a CDN
-  edge still serving the previous build fails the update, the previous build
-  keeps serving whole, and the browser tries again later — never the new version
-  holding the old bytes. The page's own files are fetched first, all at once;
-  the `assets` mounts' files after them, two at a time — a first visit's page
-  (not yet controlled by the worker) keeps most of the bandwidth for its own
-  requests. The update is still all or nothing: any file that fails fails it.
-  Each build is cached whole, but an `assets` mount file whose bytes did not
-  change is not downloaded again: the new build's install copies it from the
-  cache of the build it replaces when the stored bytes hash to the new build's
-  SHA-256 (measured in Chromium and WebKit: an unchanged pack, 0 downloads).
-  Everything else is fetched as before — the page's own files every deploy (the
-  version in the page, `appVersion()`, moves with every commit), a changed
-  asset, a file over 16 MiB (the copy is hashed in memory: two 60 MB copies took
-  a WebKit web process to ~620 MB), and an image a host rewrites (its bytes
-  never match). While a build installs, the previous one stays whole beside it:
-  an update needs room for both, and a store too small fails the install
+  the route's directory, and never as a redirect (a host that redirects
+  `/index.html` to `/` — Cloudflare Pages, Vercel `cleanUrls`, `npx serve` —
+  still gets the shell offline) — and drops older builds' caches when it takes
+  over, all but the build it replaces (see **Open tabs** below). A new build is
+  a new `sw.js`, which is what makes a browser install it — deploying the
+  directory **is** the update. Every script, stylesheet and wasm file is checked
+  against its digest as it is cached (pages and images are not: a host may
+  rewrite those — an injected snippet, an image optimizer): a CDN edge still
+  serving the previous build fails the update, the previous build keeps serving
+  whole, and the browser tries again later — never the new version holding the
+  old bytes. The page's own files are fetched first, all at once; the `assets`
+  mounts' files after them, two at a time — a first visit's page (not yet
+  controlled by the worker) keeps most of the bandwidth for its own requests.
+  The update is still all or nothing: any file that fails fails it. Each build
+  is cached whole, but an `assets` mount file whose bytes did not change is not
+  downloaded again: the new build's install copies it from the cache of the
+  build it replaces when the stored bytes hash to the new build's SHA-256
+  (measured in Chromium and WebKit: an unchanged pack, 0 downloads). Everything
+  else is fetched as before — the page's own files every deploy (the version in
+  the page, `appVersion()`, moves with every commit), a changed asset, a file
+  over 16 MiB (the copy is hashed in memory: two 60 MB copies took a WebKit web
+  process to ~620 MB), and an image a host rewrites (its bytes never match).
+  While a build installs, the previous one stays whole beside it: an update
+  needs room for both, and a store too small fails the install
   (`✗ [aio] offline cache: this build was not installed — …` in the worker's
   console) and the previous build keeps serving. Only caches made before the new
   build's are dropped when it takes over. A browser that refuses the worker
   (plain `http` off localhost, `file://`) logs
   `[aio] offline cache (service worker) not registered` in the console; the app
   still runs online.
+- **Open tabs across a deploy.** The new build takes over open tabs at once, but
+  a tab keeps running the build it loaded until it reloads, and what it fetches
+  later is that build's: each browser worker's file is named by its content
+  (`worker-<name>-<hash8>.js`, the hash of its bytes and of every worker it
+  starts), so a tab asks for its own build's worker, and the build that took
+  over keeps the cache of the build it replaced to answer it — the build after
+  it drops that one. So two builds are kept between deploys (and three never: an
+  install drops all but the newest before filling its own).
 - **Deploy it as it is** — copy the directory to the host, at the origin's root
   or under a sub-path (a GitHub Pages project site at `/repo/`): routes are read
   relative to the directory `app.js` is served from, so `<Route path="/">`
@@ -2372,15 +2386,16 @@ It takes the same arguments as `fetch` and returns a real `Response`.
 
 ### The system bars
 
-The template targets **API 35** (`compileSdk`/`targetSdk` 35 — Play's floor) and
-installs on **Android 10** or newer (`minSdk` 29). Android 15 makes every
-activity of a targetSdk-35 app **edge-to-edge**: the page would otherwise draw
-underneath the status bar and the navigation bar, and measured on API 35 it did
-exactly that — the app's own title and the system clock on the same pixels. So
-the WebView sits in a frame that carries the system-bar and display-cutout
-insets as padding, which gives back the same layout the app had before the bump
-on every API level. The emulator test asserts it (`screen.height - innerHeight`
-must be at least a status bar).
+The template targets **API 36** (`compileSdk`/`targetSdk` 36 — Google Play's
+floor for new apps and updates since 2026-08-31; 35 before 1.0.28) and installs
+on **Android 10** or newer (`minSdk` 29). Android 15 makes every activity of a
+targetSdk-35+ app **edge-to-edge**: the page would otherwise draw underneath the
+status bar and the navigation bar, and measured on API 35 it did exactly that —
+the app's own title and the system clock on the same pixels. So the WebView sits
+in a frame that carries the system-bar and display-cutout insets as padding,
+which gives back the same layout the app had before the bump on every API level.
+The emulator test asserts it (`screen.height - innerHeight` must be at least a
+status bar).
 
 Full-bleed is a per-app decision, not a default: take it by overlaying your own
 `MainActivity` under `<app>/android/`
@@ -2442,8 +2457,9 @@ that does not exist. The build prints how many files each mount packaged.
 
 ### The Back button
 
-Android Back reaches the page before Android acts on it. The template's
-`onBackPressed` calls `window.__aioBack()` through `evaluateJavascript`, which
+Android Back reaches the page before Android acts on it. The template's `back`
+callback (an `OnBackPressedCallback`, since targetSdk 36 never calls
+`onBackPressed`) calls `window.__aioBack()` through `evaluateJavascript`, which
 needs no user gesture, so the first Back after a cold start is asked too. That
 global runs the app's
 [`onBackButton`](../ui/air-lifecycle.md#android-back-onbackbutton) handlers,
@@ -2687,14 +2703,19 @@ and the build **warns** when an overlay drops any of these:
   `WebViewCompat.addWebMessageListener(…, "AioNativeFetch", …)` line from the
   same file, inside the same standalone-only block.
 
-- **The insets frame** (every APK). targetSdk 35 draws edge-to-edge, so a
+- **The insets frame** (every APK). targetSdk 35+ draws edge-to-edge, so a
   WebView set as the content view draws under the status bar. Keep the
   template's `FrameLayout` + `setOnApplyWindowInsetsListener` block from the end
   of its `onCreate` (see [The system bars](#the-system-bars)).
 
-- **Back asks the page** (every APK). Keep the template's `onBackPressed` and
-  `defaultBack`. Without them no `onBackButton` handler ever runs (see
-  [The Back button](#the-back-button)).
+- **Back asks the page** (every APK). Keep the template's `back` callback, its
+  `onBackPressedDispatcher.addCallback` line in `onCreate`, and `defaultBack`.
+  Without them no `onBackButton` handler ever runs (see
+  [The Back button](#the-back-button)). An activity that still overrides
+  `onBackPressed` (aio 1.0.27 and older) is not called by Android at targetSdk
+  36; the build opts it out of predictive back
+  (`android:enableOnBackInvokedCallback="false"` on the generated manifest's
+  activity) so its Back works as before, and warns.
 
 - **The splash** (only with [`build.splash`](#splash-on-android)). The app asked
   for one, so an activity that never shows it is a loss. It is one

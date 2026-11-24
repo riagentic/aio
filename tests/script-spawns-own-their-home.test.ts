@@ -38,6 +38,10 @@ const SAFE: Record<string, { why: string; proof: RegExp[] }> = {
     why: "a cleared env; every case passes its own HOME",
     proof: [/clearEnv: true/, /HOME: home/],
   },
+  "final-release-version.test.ts": {
+    why: "runs only install.sh's tag pick, in a cleared env with its own HOME",
+    proof: [/clearEnv: true/, /HOME: base,/],
+  },
 };
 
 /** THE scan: the files that name a repo script (`named`), and those of them

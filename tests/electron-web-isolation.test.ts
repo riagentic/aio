@@ -19,7 +19,7 @@ import {
   assertStringIncludes,
   assertThrows,
 } from "@std/assert";
-import { fromFileUrl, join } from "@std/path";
+import { join } from "@std/path";
 import {
   shellBridgePreload,
   tmplIpcGuard,
@@ -37,6 +37,7 @@ import type { ElectronPermissions } from "../src/server/aio-types.ts";
 import { testDisplayEnv } from "../src/testing/test-display.ts";
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
 import { NO_USER_DATA } from "./no-user-data.ts";
+import { ELECTRON_BIN, ELECTRON_MISSING } from "./electron-test-runtime.ts";
 
 // deno-lint-ignore no-explicit-any
 type Fn = (...a: any[]) => any;
@@ -1009,13 +1010,11 @@ Deno.test("web isolation: clearPartition wipes the named partition, refuses the 
 
 // ── Real Electron ──────────────────────────────────────────────────────────
 
-const REPO = fromFileUrl(new URL("../", import.meta.url));
-const ELECTRON_BIN = join(REPO, "node_modules/.bin/electron");
 function e2eSkip(): string | null {
   try {
     Deno.statSync(ELECTRON_BIN);
   } catch {
-    return "Electron not installed";
+    return ELECTRON_MISSING;
   }
   if (!Deno.env.get("ELECTRON_E2E")) return "set ELECTRON_E2E=1 to run";
   if (!testDisplayEnv().DISPLAY) return "no nested test display";

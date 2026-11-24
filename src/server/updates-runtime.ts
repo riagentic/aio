@@ -186,6 +186,8 @@ export function createUpdatesRuntime(deps: UpdatesRuntimeDeps): UpdatesRuntime {
   const bases = new WeakMap<ShipManifest, string>();
   /** The prerelease last said to be skipped — said once, not every poll. */
   let saidSkipped: string | null = null;
+  /** The refused release last warned about — said once, not every poll. */
+  let saidRefused: string | null = null;
   // The release the DATA GATE refused, kept for the one-way door
   // (`apply({ acceptDataLoss: true })`). Same rule as `offered`: the operator
   // installs the release they were shown the blockers for.
@@ -250,7 +252,20 @@ export function createUpdatesRuntime(deps: UpdatesRuntimeDeps): UpdatesRuntime {
       return undefined;
     }
     const known = readTrust(deps.dataDir).installedSha256;
-    if (known) return known;
+    // A record that says this install IS the release while the versions
+    // differ is the one case `decide()` stops an offer on the digest alone
+    // (a binary that does not report its signed version). The record is a
+    // cache, though — a build put back by hand over the same data dir keeps
+    // the digest of the one it replaced, and would never be offered anything
+    // again. So that verdict is re-measured where it can be, never trusted:
+    // where it cannot (a folder or APK install, an unreadable file), the
+    // digest is UNKNOWN — the newer version is offered as it was before the
+    // record existed, and the applier's `--version` check still refuses a
+    // release that really is mis-signed.
+    const claimsRelease = !!known && !!m.sha256 &&
+      known.toLowerCase() === m.sha256.toLowerCase() &&
+      m.version !== deps.appVersion;
+    if (known && !claimsRelease) return known;
     if (!m.sha256) return undefined;
     const t = releaseTarget(m);
     if (t === "electron-zip" || t === "electron-app" || t === "android") {
@@ -260,6 +275,7 @@ export function createUpdatesRuntime(deps: UpdatesRuntimeDeps): UpdatesRuntime {
     try {
       if (!(await Deno.stat(path)).isFile) return undefined;
       const sha = await fileSha256(path);
+      if (known && sha === known.toLowerCase()) return known;
       recordInstalledSha256(deps.dataDir, sha);
       log.info(
         "updates",
@@ -269,6 +285,8 @@ export function createUpdatesRuntime(deps: UpdatesRuntimeDeps): UpdatesRuntime {
       );
       return sha;
     } catch (e) {
+      // An unverifiable claim is unknown (above), not a reason to warn.
+      if (known) return undefined;
       // Loud, not silent: the consequence is a whole class of update this
       // install can no longer see, and the user would otherwise be told
       // "you are the latest" forever.
@@ -306,6 +324,17 @@ export function createUpdatesRuntime(deps: UpdatesRuntimeDeps): UpdatesRuntime {
     if (isMacApp) return macAppUpdateBlocker(current);
     const w = await ensureWritable(dirname(current));
     return w.ok ? null : w.error;
+  }
+
+  /** The smoke test refused `m`: its binary does not report the version it
+   *  was signed as. Recorded by digest, so the next check — this process or
+   *  the next boot — does not offer and download it again. */
+  function recordRefused(m: ShipManifest): void {
+    if (m.sha256) {
+      writeTrust(deps.dataDir, {
+        refusedRelease: { version: m.version, sha256: m.sha256 },
+      });
+    }
   }
 
   /** Said once per release per process: left unsaid, a skipped prerelease
@@ -398,6 +427,28 @@ export function createUpdatesRuntime(deps: UpdatesRuntimeDeps): UpdatesRuntime {
         `${url} is UNSIGNED — its contents are not authenticated ` +
           `(allowUnsigned is on)`,
       );
+    }
+    // A release this install already downloaded and refused for its version
+    // (see `recordRefused`): the same bytes would be refused again. Not
+    // cached as current — a re-published release must be fetched to be seen.
+    const refused = readTrust(deps.dataDir).refusedRelease;
+    if (
+      refused && m.sha256 && refused.version === m.version &&
+      refused.sha256.toLowerCase() === m.sha256.toLowerCase()
+    ) {
+      offered = null;
+      blocked = null;
+      const reason = `${m.channel}'s ${m.version} artifact (digest ` +
+        `${m.sha256.slice(0, 12)}…) was downloaded and refused: its binary ` +
+        `does not report ${m.version} — the release was signed with a ` +
+        `version its binary does not carry, so installing it changes ` +
+        `nothing. Fix (publisher): re-ship it with \`aio ship\` from the ` +
+        `build that reports ${m.version} (ship now refuses the mismatch).`;
+      if (saidRefused !== m.sha256) {
+        saidRefused = m.sha256;
+        log.warn("updates", reason);
+      }
+      return { kind: "current", reason };
     }
     const d = decide({
       current: deps.appVersion,
@@ -905,8 +956,9 @@ export function createUpdatesRuntime(deps: UpdatesRuntimeDeps): UpdatesRuntime {
             ` — the update was NOT installed; the running version is ` +
             `untouched.`,
         }
-        : await smokeTestArtifact(exe);
+        : await smokeTestArtifact(exe, { expectVersion: m.version });
       if (!smoked.ok) {
+        if ("versionMismatch" in smoked) recordRefused(m);
         await Deno.remove(download).catch(() => {
           // aio-ok: the throw below carries the reason. An archive that
           // stays is on the record — a start with no update in flight
@@ -979,9 +1031,11 @@ export function createUpdatesRuntime(deps: UpdatesRuntimeDeps): UpdatesRuntime {
 
     progressOf(null);
 
-    const migrates = !!m.data && Object.entries(m.data.cells).some(
-      ([id, c]) => c.version > (deps.local.cells[id] ?? 0),
-    );
+    // THE verdict's `migrates`, from the one decider `decide()` used — not a
+    // second, narrower recomputation over cell versions. That copy missed a
+    // persistence-schema bump (`dataCompatibility` weighs it), so the release
+    // that rewrites the store format was the one installed with no backup.
+    const migrates = dataCompatibility(deps.local, m.data).migrates;
     const backup = forcedBackup ??
       (migrates ? await backupBeforeMigration(deps.appVersion) : undefined);
     noteBackup(backup);
@@ -1122,11 +1176,21 @@ export function createUpdatesRuntime(deps: UpdatesRuntimeDeps): UpdatesRuntime {
         // (~/app/<name>/<name>-<version>) — without it the swap would flatten
         // that layout into a single file and lose every earlier version.
         toVersion: m.version,
+        // …and the smoke test holds the artifact to it: a binary that does
+        // not report the version it was signed as would be offered again on
+        // every check after it installs.
+        expectVersion: m.version,
         // The marker goes down BEFORE the first rename — the swap owns that
         // ordering, so nothing here can get it wrong.
         pending,
       });
     } catch (e) {
+      if (
+        e instanceof Error &&
+        (e.cause as { versionMismatch?: true } | undefined)?.versionMismatch
+      ) {
+        recordRefused(m);
+      }
       // The verified download the swap left on the record outlives this run
       // too: counted on the trust record like a directory swap that could not
       // be made, which is what a start reads before it removes leftovers — a

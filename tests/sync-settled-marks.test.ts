@@ -353,7 +353,8 @@ Deno.test("persistOp on a read-only database rejects (old table or new) — and 
       const { handler, events, socket } = harness(db, lines);
       await handler.handleOp(op("b"), { id: "c1" }, socket);
       assertEquals(events, ["sync-err"]);
-      assertMatch(lines.error[0]!, /failed to persist op b/);
+      // (Also said: the refusal records could not be swept.)
+      assertMatch(lines.error.join("\n"), /failed to persist op b/);
       assertEquals(await marks(db).catch(() => []), []);
     } finally {
       close();

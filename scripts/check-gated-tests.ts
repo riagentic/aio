@@ -80,6 +80,34 @@ export function optInGates(src: string): Set<string> {
   ) {
     if (new RegExp(`\\b${m[1]!}\\b`).test(ignores)) add(m[2]);
   }
+  // `ignore: e2eSkip()` / `ignore: !ready` where the NAME is a function or
+  // arrow defined elsewhere: every env var read inside its body (up to the
+  // first `}` at column 0) is a gate. electron-splash, window-follow and
+  // electron-unload-veto read ELECTRON_E2E this way, and were dark unseen.
+  for (const id of new Set(ignores.match(/[A-Za-z_$][\w$]*/g) ?? [])) {
+    const at = new RegExp(
+      `(?:^|\\n)(?:export\\s+)?(?:async\\s+)?(?:const|let|function)\\s+${
+        id.replace(/\$/g, "\\$")
+      }\\b`,
+    ).exec(src);
+    if (!at) continue;
+    const rest = src.slice(at.index).replace(/^\n/, "");
+    const head = rest.split("\n")[0]!;
+    const end = rest.search(/\n\}/);
+    // A one-line `const X = …;` is its own body; a function runs to its `}`.
+    const body = head.trimEnd().endsWith(";")
+      ? head
+      : end < 0
+      ? rest
+      : rest.slice(0, end);
+    // Only a read used as a switch — `!get(X)` or `get(X) === "1"` — not
+    // a path the skip helper also reads (AIO_APPS_DIR).
+    for (
+      const e of body.matchAll(
+        /!Deno\.env\.get\("([A-Z][A-Z0-9_]*)"\)|Deno\.env\.get\("([A-Z][A-Z0-9_]*)"\)\s*[!=]==?\s*["']1["']/g,
+      )
+    ) add(e[1] ?? e[2]);
+  }
   // A skip-reason helper: the condition guards a `return "<reason>"`.
   for (
     const m of src.matchAll(
@@ -89,6 +117,23 @@ export function optInGates(src: string): Set<string> {
   return names;
 }
 
+/** Does one `&&` step of `cmd` both set `name=1` and run `file` — by name,
+ *  or as part of a whole `tests/` run? Pure. */
+export function stepRunsFile(cmd: string, name: string, file: string): boolean {
+  return cmd.split("&&").some((step) =>
+    new RegExp(`\\b${name}=1\\b`).test(step) &&
+    (step.includes(file) || /\stests\/?(?=\s|$|")/.test(step))
+  );
+}
+
+/** A test file's key: its path under `root`, with `/` — the separator the
+ *  task strings in deno.json use. On Windows `join` gives `tests\x.ts`,
+ *  which no task step contains, so every gated file read as unrun and
+ *  `deno task test` failed there before running a single test. Pure. */
+export function testKey(root: string, path: string): string {
+  return path.slice(root.length).replaceAll("\\", "/");
+}
+
 async function testSources(): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const walk = async (d: string) => {
@@ -96,7 +141,7 @@ async function testSources(): Promise<Map<string, string>> {
       const p = join(d, e.name);
       if (e.isDirectory) await walk(p);
       else if (/\.tsx?$/.test(e.name)) {
-        out.set(p.slice(ROOT.length), await Deno.readTextFile(p));
+        out.set(testKey(ROOT, p), await Deno.readTextFile(p));
       }
     }
   };
@@ -121,11 +166,15 @@ if (import.meta.main) {
       setBy.set(m[1]!, [...(setBy.get(m[1]!) ?? []), name]);
     }
   }
+  // …and whether the step that sets it runs THIS file. A variable some task
+  // sets is not enough: ELECTRON_E2E was set by test:electron while four of
+  // the files it opts in were in no task at all — dark with this gate green.
   const inAGate = (task: string) =>
     releaseCheck.includes(`"${task}"`) || ci.includes(`deno task ${task}`);
 
   const dark: string[] = [];
   const ungated: string[] = [];
+  const unrun: string[] = [];
   for (const [file, src] of await testSources()) {
     for (const name of optInGates(src)) {
       if (name in NEEDS_HARDWARE) continue;
@@ -140,15 +189,36 @@ if (import.meta.main) {
             setters.join(", ")
           }, which no gate chain runs`,
         );
+        continue;
+      }
+      if (
+        !setters.filter(inAGate).some((t) =>
+          stepRunsFile(String(tasks[t]), name, file)
+        )
+      ) {
+        unrun.push(
+          `  ${name}  (${file}) — ${
+            setters.filter(inAGate).join(", ")
+          } sets ${name}=1 but does not run this file`,
+        );
       }
     }
   }
   const uniq = (xs: string[]) => [...new Set(xs)].sort();
-  const d = uniq(dark), u = uniq(ungated);
-  if (d.length || u.length) {
+  const d = uniq(dark), u = uniq(ungated), r = uniq(unrun);
+  if (d.length || u.length || r.length) {
     console.error(
-      `✗ ${d.length + u.length} opt-in test gate(s) nothing turns on:\n`,
+      `✗ ${
+        d.length + u.length + r.length
+      } opt-in test gate(s) nothing turns on:\n`,
     );
+    if (r.length) {
+      console.error(
+        `set, but not for this file — add it to that task's step:\n${
+          r.join("\n")
+        }\n`,
+      );
+    }
     if (d.length) console.error(`dark — nothing sets them:\n${d.join("\n")}\n`);
     if (u.length) {
       console.error(

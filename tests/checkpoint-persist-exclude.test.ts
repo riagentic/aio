@@ -43,8 +43,12 @@ const vault = cell("vault", {
 const app: any = await aio.run({
   cells: [vault], appId: "cp-exclude", appDir: Deno.env.get("DIR"),
   client: "server-only", libraryMode: true, port: freePort(),
-  diagnostics: { dev: { actionLog: false, checkpoint: { debounce: 0 } } },
-  onCheckpointRestore: (cp: any) => cp.state,
+  // DECLINE: this run's own checkpoint write is held back past the exit, so
+  // the file on disk is what the boot-time rewrite left — nothing else.
+  diagnostics: { dev: { actionLog: false, checkpoint: {
+    debounce: Deno.env.get("DECLINE") ? 600_000 : 0,
+  } } },
+  onCheckpointRestore: (cp: any) => Deno.env.get("DECLINE") ? null : cp.state,
 } as any);
 if (step === "write") {
   await (vault as any).setup();
@@ -58,10 +62,11 @@ async function run(
   probe: string,
   dir: string,
   step: string,
+  extra: Record<string, string> = {},
 ): Promise<Record<string, unknown>> {
   const out = await new Deno.Command("deno", {
     args: ["run", "-A", "--config", join(REPO, "deno.json"), probe, step],
-    env: { DIR: dir, AIO_APPS_DIR: dir, AIO_NO_OPEN: "1" },
+    env: { DIR: dir, AIO_APPS_DIR: dir, AIO_NO_OPEN: "1", ...extra },
     stdout: "piped",
     stderr: "piped",
   }).output();
@@ -99,32 +104,50 @@ Deno.test("checkpoint: persist-excluded fields (top-level + nested) never reach 
   assertEquals(r.accounts, { a1: { label: "main" } }, "nested excluded field");
 });
 
-Deno.test("checkpoint: a raw checkpoint an OLDER build wrote never hands back persist-excluded fields, and is rewritten", async () => {
-  const dir = await tempDir("cp-exclude-raw-");
+const rawCheckpoint = (): string =>
+  JSON.stringify({
+    ts: Date.now(),
+    state: {
+      vault: {
+        name: "raw",
+        apiKey: "RAW-SECRET-1",
+        accounts: { a1: { label: "x", encSecKey: "RAW-SECRET-2" } },
+      },
+    },
+    recentActions: [],
+    cells: {},
+  });
+
+/** A probe dir whose checkpoint is the raw one an older build wrote. */
+async function withRawCheckpoint(prefix: string) {
+  const dir = await tempDir(prefix);
   const probe = join(dir, "probe.ts");
   await Deno.writeTextFile(probe, PROBE);
   await run(probe, dir, "read"); // creates the data layout
   const file = join(dir, "logs", "checkpoint.json");
-  await Deno.writeTextFile(
-    file,
-    JSON.stringify({
-      ts: Date.now(),
-      state: {
-        vault: {
-          name: "raw",
-          apiKey: "RAW-SECRET-1",
-          accounts: { a1: { label: "x", encSecKey: "RAW-SECRET-2" } },
-        },
-      },
-      recentActions: [],
-      cells: {},
-    }),
-    { mode: 0o600 },
-  );
+  await Deno.writeTextFile(file, rawCheckpoint(), { mode: 0o600 });
+  return { dir, probe, file };
+}
+
+Deno.test("checkpoint: a raw checkpoint an OLDER build wrote never hands back persist-excluded fields, and is rewritten", async () => {
+  const { dir, probe, file } = await withRawCheckpoint("cp-exclude-raw-");
   const r = (await run(probe, dir, "read")).vault as Vault;
   assertEquals(r.name, "raw", "control: the checkpoint restored");
   assertEquals(r.apiKey, "DEFAULT-KEY", "excluded field from a raw checkpoint");
   assertEquals(r.accounts, { a1: { label: "x" } }, "nested, raw checkpoint");
   const cp = await Deno.readTextFile(file);
+  assert(!cp.includes("RAW-SECRET"), `old checkpoint left on disk: ${cp}`);
+});
+
+// The rewrite is the view's own job at boot, not a side effect of this run
+// writing a checkpoint: with that write held back (the probe's DECLINE
+// debounce) and the restore declined, the secrets must still leave the disk. One cell either way, so only a
+// CONTENT comparison sees what the view drops.
+Deno.test("checkpoint: a raw checkpoint is rewritten at boot even when the app declines to restore it", async () => {
+  const { dir, probe, file } = await withRawCheckpoint("cp-exclude-decline-");
+  const r = (await run(probe, dir, "read", { DECLINE: "1" })).vault as Vault;
+  assertEquals(r.name, "", "control: the restore was declined");
+  const cp = await Deno.readTextFile(file);
+  assert(cp.includes('"raw"'), `control: the checkpoint kept its data: ${cp}`);
   assert(!cp.includes("RAW-SECRET"), `old checkpoint left on disk: ${cp}`);
 });

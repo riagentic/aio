@@ -130,6 +130,22 @@ Deno.test("android: a token no substitution knows is named, once — it would re
     { "{{APP_NAME}}": "Notes" },
   );
   assertEquals(_leftoverTokens(out), ["{{APP_TITLE}}"]);
+  // Judged on the TEMPLATE, not the output: a title that spells a token
+  // (`Pick {{ICON_ATTR}} here`) is inserted verbatim and builds — it is not
+  // an unknown placeholder, and the build must not warn that it is.
+  const subs = {
+    "{{APP_NAME}}": "Pick {{ICON_ATTR}} and {{NOPE}} here",
+    "{{ICON_ATTR}}": "",
+  };
+  const tpl = `<a l="{{ APP_NAME }}" i="{{ICON_ATTR}}" t="{{ APP_TITLE }}"/>`;
+  assertEquals(_leftoverTokens(tpl, subs), ["{{APP_TITLE}}"]);
+  assertEquals(
+    _leftoverTokens(MANIFEST, {
+      "{{APP_NAME}}": "Pick {{ICON_ATTR}} here",
+      "{{ICON_ATTR}}": "",
+    }),
+    [],
+  );
   assertEquals(
     _leftoverTokens(_fillTemplate(MANIFEST, {
       "{{APP_NAME}}": "N",

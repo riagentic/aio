@@ -524,8 +524,8 @@ async fetchData(s) {
 
 The method's `return` stays a pure value channel: whatever it returns resolves
 the caller's `await inventory.checkStock(...)`. (The deprecated return-an-effect
-channel still works through beta, with a one-time hint; `aiol --safe-fix`
-rewrites it.)
+channel still works on the whole 1.x line, with a one-time hint;
+`aiol --safe-fix` rewrites it.)
 
 ### Follow-up actions: don't reach for setTimeout
 

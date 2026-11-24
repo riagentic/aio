@@ -13,6 +13,7 @@ import { assert, assertEquals } from "jsr:@std/assert@1.0.19";
 import { createServer } from "../../src/server/server.ts";
 import { createWsManager } from "../../src/server/server-ws.ts";
 import { tempDir } from "../../src/testing/temp-dir.ts";
+import { freePort } from "../../src/testing/server-test.ts";
 
 function wsRequest(origin: string | undefined, host: string): Request {
   const headers = new Headers({
@@ -59,9 +60,10 @@ Deno.test("b5: own-host origin accepted in expose mode (no manual allowlist)", (
 });
 
 Deno.test("b5: snapshot endpoint requires admin role in per-user mode", async () => {
+  const port = freePort();
   const server = createServer(
     {
-      port: 47119,
+      port,
       title: "b5",
       getUIState: () => ({}),
       dispatch: () => {},
@@ -78,7 +80,6 @@ Deno.test("b5: snapshot endpoint requires admin role in per-user mode", async ()
     } as unknown as Parameters<typeof createServer>[0],
   );
 
-  const port = 47119;
   void server;
   const asViewer = await fetch(
     `http://127.0.0.1:${port}/__aio/snapshot`,

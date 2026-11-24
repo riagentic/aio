@@ -102,12 +102,17 @@ export const PIPE_LINGER_MS = 2000;
  *  connection takes one, and the next is created only when JS hears of it —
  *  with a single one, every client of a burst but the first met
  *  ERROR_PIPE_BUSY in that gap. */
-export const PIPE_SPARE_INSTANCES = 4;
+export const PIPE_SPARE_INSTANCES = 16;
 /** How long a client keeps asking a pipe whose every instance is taken
  *  (ERROR_PIPE_BUSY) before it says so. A bound in TIME: it was a count of
  *  tries, five, and 14 simultaneous `connectLocal` calls ran out of them on
- *  Windows 11 against a server that was merely busy accepting the others. */
-export const PIPE_BUSY_WAIT_MS = 2000;
+ *  Windows 11 against a server that was merely busy accepting the others.
+ *  10 s, not 2: a unix client's connect is queued by the kernel's backlog for
+ *  as long as the host lives, and on a loaded Windows 11 VM a burst of
+ *  connects outran 2 s while the host's event loop re-armed its instances
+ *  (local-peer-lockdown-e2e, 1.0.27) — a host that is merely busy must not
+ *  read as one that is not accepting. */
+export const PIPE_BUSY_WAIT_MS = 10_000;
 /** How many instances of one hosted pipe exist that its consumer was not
  *  handed yet — waiting for a client, or connected and waiting to be
  *  accepted. A unix socket's backlog, for a pipe: past it a client meets

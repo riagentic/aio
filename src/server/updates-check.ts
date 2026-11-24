@@ -98,6 +98,12 @@ export type TrustStore = {
    *  not start). Such a release never ran, so it is offered again — and this
    *  count is what stops that from going on for ever. */
   failedSwaps?: { to: string; count: number };
+  /** The release the smoke test refused because its binary does not report
+   *  the version it was signed as. A check that meets the same digest again
+   *  answers "current" with the reason instead of offering — and with
+   *  `auto: true` downloading — it on every check. Cleared by a confirmed
+   *  update. */
+  refusedRelease?: { version: string; sha256: string };
 };
 
 const TRUST_FILE = "update-trust.json";

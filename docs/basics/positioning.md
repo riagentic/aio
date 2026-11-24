@@ -94,11 +94,12 @@ gap waiting on a patch.
   single-binary deploys, bounded by one machine's capacity. A pluggable storage
   seam is reserved (see `docs/specs/2026-07-11-storage-backend-interface.md`).
 
-## Current maturity (alpha)
+## Current maturity
 
 All ten targets (five local + five `remote`/thin-client) are exercised by CI
-end-to-end. The API surface is snapshot-locked in CI; breaking changes ship only
-in alphas. See [semver policy](semver-policy.md) and the
+end-to-end. The API surface is snapshot-locked in CI and frozen for the whole
+1.x line; 1.0.28 is the final feature release, and the line is in maintenance
+from there. See [semver policy](semver-policy.md), [support](support.md) and the
 [changelog](../../CHANGELOG.md).
 
 **What is checked rather than claimed.** Every gate `check:release` runs is a CI

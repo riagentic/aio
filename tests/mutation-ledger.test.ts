@@ -169,9 +169,17 @@ const EARLY_RETURN =
 /** Files whose gate is a tool found where the OS installs it — so a faked OS
  *  looks in that OS's places on this host, finds nothing and ignores the
  *  test. Only this host's own answer counts for them. */
-const FINDS_TOOLS_AT_HOME: Record<string, string> = {
-  "tests/web-splash.test.ts":
-    "its chromium test is gated on findChromium(), which searches the paths of the OS it is told it runs on",
+const FINDS_TOOLS_AT_HOME: Record<string, { why: string; finds: RegExp }> = {
+  "tests/web-splash.test.ts": {
+    why:
+      "its chromium test is gated on findChromium(), which searches the paths of the OS it is told it runs on",
+    finds: /\bfindChromium\(\)/,
+  },
+  "tests/electron-renderer-log.test.ts": {
+    why:
+      "its real-Electron test is gated on hasElectron, the pinned runtime in the tool cache's folder for the OS it is told it runs on",
+    finds: /\bhasElectron\b/,
+  },
 };
 
 type Registered = { file: string; name: string; ignore: boolean };
@@ -217,8 +225,8 @@ Deno.test("mutation ledger: no row is run on an OS that ignores its test — the
     }
   };
   // An exemption outlives its reason never: the file still finds its tool.
-  for (const f of Object.keys(FINDS_TOOLS_AT_HOME)) {
-    assert(/\bfindChromium\(\)/.test(src(f)), `${f} no longer finds Chromium`);
+  for (const [f, { finds }] of Object.entries(FINDS_TOOLS_AT_HOME)) {
+    assert(finds.test(src(f)), `${f} no longer gates on ${finds}`);
   }
   // No `ignore` in the file: nothing in it can be gated. A row's `env` opens
   // its lane (a packaged AppImage is ignored without it, and Linux's with).

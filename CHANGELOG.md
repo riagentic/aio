@@ -1,5 +1,193 @@
 # Changelog
 
+## v1.0.28 — the final release: the beta line ends, maintenance from here (2026-11-23)
+
+> Fixes and platform upkeep only; the public surface is unchanged (`check:api`).
+> The version has no suffix: the beta line ends here, and aio moves to
+> maintenance — plain `1.0.N` releases with fixes and platform upkeep (see
+> [support & maintenance](docs/basics/support.md)). A few fixes make a silent
+> wrong answer loud (a warning or a refusal); each is named below, and in
+> [the upgrade guide](docs/upgrade/from-1.0.27-beta-to-1.0.28.md).
+
+### Platform
+
+- **Android targets API 36** (Google Play's floor for updates since 2026-08-31)
+  on AGP 8.13.2; Back goes through an `OnBackPressedCallback`. An app's own
+  `MainActivity.kt` that still overrides `onBackPressed` is opted out of
+  predictive back and warned.
+- Electron 44.9.3 → 44.11.5. CI also runs weekly.
+- Windows: a local pipe keeps 16 spare instances (was 4) and a client waits up
+  to 10 s (was 2) for a busy one — a burst of connects to a host under load no
+  longer fails as "not accepting", as a unix socket's backlog never did.
+
+### Data and state
+
+- Standalone (APK, PWA, harnesses): a peer cell's getter or selector read in the
+  same dispatch drain answers the store, as on the server.
+- Tabs of a standalone web app adopt each other's saves, keeping their own
+  non-persisted state (an `onRestore` still derives fields from the adopted
+  data); an overwrite is never silent, and an older build will not write over a
+  newer one.
+- `onMigrate` no longer runs over the defaults of a cell new to an existing
+  install; a non-integer cell `version` is warned.
+- The text merge no longer splices two sides' edits when one added a line break.
+  Client sync: no false `onConflict` for the user's own queued edits, no false
+  rejection for an op another tab handled.
+- Offline sync across tabs of one app: the shared offline queue lives in
+  IndexedDB, and every change to it is one transaction, so no tab can write it
+  from a stale copy. A call refused on the tab's own view is never queued; a
+  queued change is applied at the server's position in a catch-up; a change
+  taken out on purpose never comes back. Tabs of an older build keep working
+  beside it during a deploy: every op they queue is imported (and sent at once),
+  and the queue is copied back where they read it; an op both tabs send is
+  applied once, and one the server refused is refused again, never applied, and
+  always reported (by each tab that still held it). A change refused as stale
+  while made moments ago (a device clock far behind) is made again once, under
+  an id derived from its own, so tabs sharing the queue make the same op; one an
+  older build made is left to that build's tab. Where IndexedDB is unavailable
+  the browser-storage queue runs, with timed marks and a warning once; a change
+  it can no longer confirm is reported through `onDrop` with the new reason
+  `"expired"` — never resent. The page's client grows to 88 KB gzipped (from 85)
+  for it.
+- Sync server: a refused op stays refused across a restart, a deploy, more than
+  4096 newer refusals, and the cause being fixed (an unknown cell added, access
+  granted, a quarantine lifted). The refusal is recorded with its reason (table
+  `sync_refusals`, added at boot) until the op is refused as stale anyway; a
+  resend the server had forgotten was applied, after its author had been told it
+  was refused. A later refusal keeps the first reason, and an op the server
+  already applied (a resend after a lost ack) is acknowledged as a duplicate,
+  never refused. Access is now checked before the clock-drift check. Only the
+  server's clock decides how long a record lives (an op stamped beyond the drift
+  limit is kept from its stamp); records are swept across all cells. Every
+  refusal is remembered; what a connection can have persisted (and wait on a
+  cell's lock for) per tombstone window is a full offline queue, under a ceiling
+  of a hundred such queues.
+- `aio/db`: live queries refresh at an app-opened `COMMIT`/`ROLLBACK` (an
+  outermost `RELEASE` ends the savepoint transaction); a plain object first
+  among positional params is refused instead of shifting columns (a statement
+  that names a parameter keeps the bag-then-`?` form).
+- A cell method call keeps its place in line ahead of a later `serverFn` call or
+  core `send`, live and on offline replay.
+- Static `<cell>:x` schedules survive a disable + enable; `app.close()` waits
+  for async `own` disposers (server, standalone and worker cells; one a worker
+  cuts off at its close deadline is warned).
+
+### UI and SSR
+
+- SSR escapes `<`/`>` in attribute values (XSS inside `<noscript>`); hydration
+  keeps the server page around a `<noscript>`; an SSR page's `useHead` title is
+  released on navigation.
+- A `<style>` or `<script>` inside `<noscript>` may not hold `</noscript` (with
+  scripting on it ended the noscript and shipped the rest as live markup): dev
+  throws, production escapes it.
+- State set during render is rendered on the server too (the client's 25-pass
+  bound); hydration adopts that markup in one pass, and a discarded pass's
+  `useHead` is taken back.
+- React-compat: a no-deps `useEffect` runs after the commit; the `useState`
+  setter is stable. A `useEffect` whose cleanup throws still re-runs; when the
+  run throws too, both errors arrive as one `AggregateError`; only a returned
+  function is a cleanup (an async effect's Promise is ignored).
+  `TransitionGroup` FLIP survives two reorders in a frame.
+- Kit: Modal traps Tab by tab stop; Field rewires a passed-through control.
+
+### Build, updates, desktop, web
+
+- AppImages are built with a pinned, hash-checked, cached AppImage runtime
+  (`type2-runtime` 20251108). appimagetool fetched the rolling one on every
+  build, unchecked — the first bytes of every shipped AppImage — and a GitHub
+  hiccup failed the build.
+- A project with no git repository keeps one version across identical builds:
+  the `deno.lock` its first build wrote moved the `-nogit.<hash>` of every later
+  one.
+- A cached bundle re-applies the server-only gate and names the framework that
+  built it.
+- Updates: no re-offer loop for a binary reporting another version (the applier
+  and `ship` refuse the mismatch; a refused release is remembered by digest and
+  not downloaded again, said in the log); a schema bump takes a backup, and a
+  `--no-persist` run still judges the state.db on disk, while an app with no
+  store (`persist: false`) migrates nothing: no backup, no downgrade block. A
+  digest record claiming that a folder or APK install IS a newer release is not
+  trusted (a build put back by hand is offered that release again); an app id
+  shaped like a version (`2048`) is not read as the app's version from
+  `--version`.
+- PWA: offline navigation never gets a redirected response; an open tab keeps
+  its own build's files across a deploy (worker bundles named by content).
+- The Electron profile move takes only an aio window's profile (an app titled
+  "Git" no longer moves `~/.config/git`); a profile in the old place with no aio
+  mark stays, and the first window start names it and how to move it.
+- Discovery: a loopback-bound exposed app is not advertised; the Electron client
+  ignores a malformed LAN reply; the CLI client masks the share-link token in
+  its refusals.
+
+### Round 7: amui, mobile, Windows/macOS
+
+- amui: canonical project paths (a symlinked root no longer starts "failed" or
+  lists twice); restart replays the recorded launch flags; per-instance logs;
+  loads from `jsr:`, and Create works from there; `openFile` only under a listed
+  aio project. The CPU chart times each sample when its counter is read, not
+  when `ps` answered: on a loaded machine the gap moved a 1-second rate by up to
+  a third. On Windows a started project and the scan root are named by their
+  folder, not their whole path; the dev server's "changed" warnings and the CLI
+  build line name the file the same way.
+- Mobile: one-pass template filling (a title holding a token name no longer
+  breaks the manifest or reads as an unknown placeholder); the dev URL is pasted
+  as an escaped Kotlin literal; the connect page accepts a capitalised
+  "Https://"; iOS names an untrusted certificate; a subframe navigation stays in
+  its frame; a second camera request is denied instead of hanging.
+- Windows/macOS: a trailing "." or space in an app or instance name is refused
+  on Windows (elsewhere it runs as before, with a warning); the file dialog
+  opens a drive root and a forward-slash path; one lock scope per apps root
+  whatever its case.
+- Sync: a set merge in another order no longer warns "replaces the whole value".
+
+### Round 8: kit, React compat, workers, crash recovery
+
+- Kit: a disabled active tab is not the tab stop; a Modal opens on a radio
+  group's checked radio; an empty Pagination does nothing.
+- React compat (differentials vs React 19): state set during render is rendered
+  (with React's "too many re-renders" guard); the `useState` setter compares
+  with `Object.is`; a callback ref's returned cleanup runs; `useEffect` survives
+  deps changing shape; island JSX props reach the React component.
+- Transactional methods return their own writes. A worker cell or blocking task
+  that exits on its own fails its callers by name; a crash during a worker's
+  close no longer stalls shutdown.
+- Integrity recovery never prunes the copy it just quarantined (a clock that
+  went backwards); a failed legacy Deno.Kv migration is retried, its rows
+  winning over the defaults written meanwhile (a row changed since is kept, and
+  said, and then nothing is copied: no legacy version stamp beside a kept doc).
+
+### Tools and diagnostics
+
+- The crash handler's line reaches `app.log` before the process dies;
+  `client.log` write loss is counted and its recovery said.
+- Typo'd keys and bad numbers in `circuitBreaker`, `dispatchStorm`, `budgets`,
+  `perfBudget`, `renderBudget` are warned at boot (a fractional `dispatchStorm`
+  sustain is warned and read as its ceiling, as before).
+- `am create`: a failed first commit is reported, a reserved slug refused, an
+  older pin and a digit-leading Android name fitted. `install.sh` verifies a new
+  shell honestly, retries a failed deno download, and names a download that
+  still fails (it blamed a missing unzip/perl). `am pin` replaces the pin
+  wherever it stands. `aiol --safe-fix` rewrites only the app's own argv and
+  only property keys; aiol's task scan skips the value of every Deno 2.9
+  separate-value flag, per subcommand.
+- An auth reset refused for its password keeps the reset token.
+- `aio/cli`: text width is measured per grapheme cluster (an emoji, a ZWJ
+  family, a flag: 2 cells; a spacing mark: its own cell), a table row stays one
+  line, a throwing `watch()` frame restores the terminal; `updates.dismiss()` is
+  refused mid-install; `feedback.dismiss()` clears the error.
+- Test harness, stricter: `testCell` restores the methods it rebinds; a click
+  through `pointer-events: none` is refused; `testPageFetch` keeps cookies like
+  a browser; `present()`/`absent()` honour CSS-hidden components. The suite
+  runner installs `node_modules` and names a test root it cannot measure.
+- Release gates: every opt-in test file is run by the task step that switches it
+  on (eight were run by none), and the real-Electron tests drive the pinned
+  runtime from the tool cache, failing when it is missing instead of skipping.
+  `clean:tmp` and the leftover gate leave aio-rs's socket folders (`aio-rt`)
+  alone: it could remove a running aio-rs app's sockets. On Windows that opt-in
+  check read `tests\x.ts` against the tasks' `tests/x.ts`, so `deno task test`
+  failed there before running a test. The hand-split-path guard also reads amui
+  and the code inside template strings.
+
 ## v1.0.27-beta — the boot split into one module per phase, and a CI workflow that runs the suite (2026-10-30)
 
 > **Nothing is removed, renamed or changed in behaviour.** No app needs an edit;

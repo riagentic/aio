@@ -29,6 +29,7 @@ import {
   freePort,
   kill,
   makeApp,
+  pinVersion,
   placedBinary,
   spawn,
   waitForHttp,
@@ -98,7 +99,7 @@ Deno.test({
     const installDir = await Deno.makeTempDir({ prefix: "update-install-" });
     const keys = await generateSigningKey();
     // Outside the app dir on purpose: `ship keygen` refuses to write a private
-    // key inside a git work tree, and the scaffold makes one.
+    // key inside a git work tree (an app made by `am create` is one).
     const keyPath = join(installDir, "release-key.json");
     await Deno.writeTextFile(keyPath, JSON.stringify(keys));
     let proc: Deno.ChildProcess | null = null;
@@ -121,6 +122,7 @@ Deno.test({
       );
 
       // ── v0.1.0 ────────────────────────────────────────────────────────────
+      await pinVersion(dir, "0.1.0");
       const built = await buildFlags(dir, "--compile");
       assertEquals(built.code, 0, `v0.1.0 build failed:\n${built.err}`);
       const installed = join(installDir, "app");
@@ -165,6 +167,7 @@ Deno.test({
           `$1double(s) {$1  s.count *= 2;$1},$1reset(s) {`,
         ),
       );
+      await pinVersion(dir, "0.2.0");
       const built2 = await buildFlags(dir, "--compile");
       assertEquals(built2.code, 0, `v0.2.0 build failed:\n${built2.err}`);
       const m2 = await publish("0.2.0");
