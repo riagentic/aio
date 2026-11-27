@@ -76,6 +76,17 @@ writeLock({ appId: "${APP}", pid: Deno.pid, port: 0, startedAt: Date.now(),
 setInterval(() => {}, 1000);
 `,
     );
+    // Compile the stand-in first (as tests/amui-manager.test.ts does): this
+    // test is about the symlinked path, not a cold compile of the lock
+    // module's graph, which outran amui's 10 s start bound on a loaded
+    // Windows laptop (1 run in 3).
+    const warm = await new Deno.Command(Deno.execPath(), {
+      args: ["cache", "src/app.ts"],
+      cwd: proj,
+      stdout: "null",
+      stderr: "piped",
+    }).output();
+    assert(warm.success, new TextDecoder().decode(warm.stderr));
     const keys = ["AMUI_ROOTS", "HOME", "DENO_DIR"] as const;
     const prev = keys.map((k) => Deno.env.get(k));
     Deno.env.set("DENO_DIR", await denoDir());

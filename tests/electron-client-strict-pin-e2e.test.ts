@@ -384,6 +384,19 @@ Deno.test({
           (await page(c))?.url.startsWith("data:text/html") ? true : null,
         c.err,
       );
+      // …and LOADED, as a person's click finds it (the PAKE e2e's fix): the
+      // URL is the target's from the start of its navigation, and a pair sent
+      // then interrupts the load — the window never reached the app (a full
+      // release check, under the mutation gate's load).
+      await until(
+        "the connect page's error line",
+        async () =>
+          await evalIn(
+              c,
+              "document.readyState === 'complete' && !!document.getElementById('err')",
+            ) === true || null,
+        c.err,
+      );
       const info = { host: "127.0.0.1", port, tls: true, pin };
       await evalIn(
         c,
