@@ -7,11 +7,12 @@ what is OPEN, what is DECIDED (so it is not argued again), and measured facts.
 ## 1. State
 
 - Current release: 1.0.28 — the FINAL release of aio (owner, 2026-11-23); the
-  README labels it `v1.0.28-final`. Prepared and tagged locally, pushed by the
-  owner. From here: maintenance only (docs/basics/support.md); new work goes to
-  aio-rs. 1.0.27-beta's two open Windows items are closed in 1.0.28: the pipe
-  busy bound (16 spare instances, a 10 s wait — `PIPE_BUSY_WAIT_MS`), and the
-  lab VM's Defender exclusion for its lab folder (set on the VM, not code).
+  README labels it `v1.0.28-final`. Prepared and tagged locally; NOT pushed yet
+  — the owner pushes it. From here: maintenance only (docs/basics/support.md);
+  new work goes to aio-rs. 1.0.27-beta's two open Windows items are closed in
+  1.0.28: the pipe busy bound (16 spare instances, a 10 s wait —
+  `PIPE_BUSY_WAIT_MS`), and the lab VM's Defender exclusion for its lab folder
+  (set on the VM, not code).
 - Surface frozen since 2026-09-04 for the whole 1.x line: additive only; in
   maintenance, fixes only.
 - Compatibility rule (owner, 2026-10-10): never flip a default; a green build
@@ -158,9 +159,12 @@ or is small and known.
       SDK. Before the rc: `deno task test:android` on the API 35 and 36
       emulators and the phone (Back with and without an `onBackButton` handler,
       Back out of the app, the client APK's Back to the connect page), and
-      record both rows.
-- [ ] Electron 44.9.3 → 44.11.1 (patch, same major): `test:electron` and
-      `test:build` on the release commit.
+      record both rows. The API 35 and 36 emulators are green (2026-11-27).
+      Open: the phone — not reachable over USB, so `android (device)` is proven
+      on code 1.0.27 contains and `check:proof` prints it BEHIND.
+- [x] Electron 44.9.3 → 44.11.1 (patch, same major): `test:electron` and
+      `test:build` on the release commit. Shipped 44.11.5; both green in the
+      release check of 2026-11-30.
 - [x] `untracked/v2.md` and `feedback/` are not on the workstation of 2026-11-13
       (both gitignored): copy them back from the machine that has them — v2.md
       is design input for aio-rs now, and the goal "the latest two field reports
@@ -168,12 +172,16 @@ or is small and known.
       workstation again (2026-11-23).
 - [ ] The release gates on the rc commit: `check:release --require-proof`,
       `soak:72h` (the recorded one is at a commit in no tagged history), `lab`
-      (needs docker/podman).
-- [ ] Proof rows still never recorded: `ios route` (needs
+      (needs docker/podman). `soak:72h` is green at 493dd01bf (2026-11-29).
+      Open: `--require-proof` needs `windows (native suite)` (the VM) and
+      `android (device)` (the phone) re-run.
+- [x] Proof rows still never recorded: `ios route` (needs
       `sudo npx playwright install-deps webkit` here),
       `windows (real
       hardware)`. Record them, or leave them named as
-      unproven in docs/basics/support.md — the stable does not claim them.
+      unproven in docs/basics/support.md — the stable does not claim them. Both
+      recorded 2026-11-27: `ios route` on WebKit 26, and
+      `windows (real hardware)` on a Windows 11 laptop.
 
 - [x] Bug-hunt rounds 1–6 (2026-11-13/14, branch `final-prep`): 54 real bugs
       across state, sync, db, SSR/hydration, kit, harness, build cache, updater,
@@ -198,7 +206,9 @@ or is small and known.
       compares realPath case-sensitively); Start-Process
       `-FilePath`/`-RedirectStandardOutput` are not LiteralPath (a path with
       `[`/`]`); AUMID of a >128-unit title cut at a surrogate (TS keeps a lone
-      surrogate, the stub's format.rs gives U+FFFD).
+      surrogate, the stub's format.rs gives U+FFFD). At 1.0.28: no Xcode (no
+      Apple ID), so the ios-client native build is unproven and named so in
+      docs/basics/support.md; the phone was not reachable over USB.
 - [x] Bug-hunt round 8 (2026-11-14): kit (Tabs disabled stop, Modal initial
       focus, empty Pagination), React compat vs real React 19 (set-state during
       render, Object.is setter, ref cleanups, deps shape, island JSX props),

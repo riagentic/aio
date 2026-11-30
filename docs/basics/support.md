@@ -54,6 +54,14 @@ release does not claim them:
 - the packaged app started by a double-click on a real Windows or macOS desktop
 - the Windows exe's security doors
 - an off-box remote client
+- the iOS client's native build: `ios-client` writes its Xcode project on every
+  host, but the `.app` that `xcodebuild` makes from it was not built for this
+  release (no Xcode was available)
+
+A row `check:proof` marks BEHIND was proven before its target's build last
+changed. The Android phone row (`android (device)`) is one: it was last run on
+code that 1.0.27-beta contains. The API 35 and 36 emulators ran on this
+release's build.
 
 The README's "Honestly" section keeps the human summary.
 
