@@ -361,21 +361,23 @@ Deno.test(
   },
 );
 
+/** The early-exit limit of the cases about an app gone at once. Not the default
+ *  3: run.sh reads whole seconds around `open`, and on a loaded Mac the stand-in
+ *  itself took 3 s to run (measured 2026-11-30) — the app then counts as run. */
+const EARLY = "60";
+
 Deno.test(
   "run.sh on macOS: it waits for the app (`open -W`), and an app gone at once is a failure, said with its log — `open` answers 0 whatever the app did",
   NEEDS_SH,
   async () => {
     const r = await runSh("Darwin", "macBundle", [], {
-      env: { AIO_OPEN_EARLY_EXIT_S: "3" },
+      env: { AIO_OPEN_EARLY_EXIT_S: EARLY },
       log: "boot: the port is taken\n",
     });
     try {
       assertEquals(r.code, 1, r.out);
       assertEquals(r.opened?.[0], "-W");
-      // run.sh reads whole seconds (`date +%s`): an instant exit that straddles
-      // a second boundary, or a loaded machine, reads 1s or 2s — any count
-      // under AIO_OPEN_EARLY_EXIT_S (3) is the early-exit verdict.
-      assertMatch(r.out, /Demo App exited [0-2]s after it was opened/);
+      assertMatch(r.out, /Demo App exited \d+s after it was opened/);
       assertStringIncludes(r.out, "boot: the port is taken");
       assertStringIncludes(r.out, join(r.home, ".demo", "logs", "app.log"));
     } finally {
@@ -394,7 +396,7 @@ Deno.test(
   NEEDS_SH,
   async () => {
     const r = await runSh("Darwin", "macBundle", [], {
-      env: { AIO_OPEN_EARLY_EXIT_S: "3" },
+      env: { AIO_OPEN_EARLY_EXIT_S: EARLY },
       log: "an earlier run: all fine\n",
       staleLog: true,
     });
@@ -427,11 +429,11 @@ Deno.test(
     const tmp = await tempDir("run-sh-macos-apps-");
     const apps = join(tmp, "apps");
     const moved = await runSh("Darwin", "macBundle", [], {
-      env: { AIO_OPEN_EARLY_EXIT_S: "3", AIO_APPS_DIR: apps },
+      env: { AIO_OPEN_EARLY_EXIT_S: EARLY, AIO_APPS_DIR: apps },
       log: "boot: moved home\n",
     });
     const none = await runSh("Darwin", "macBundle", [], {
-      env: { AIO_OPEN_EARLY_EXIT_S: "3" },
+      env: { AIO_OPEN_EARLY_EXIT_S: EARLY },
     });
     try {
       assertEquals(moved.code, 1, moved.out);
