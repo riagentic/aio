@@ -108,7 +108,8 @@ already wrote, spelled out for hand-wiring and for looking things up.
 
 ### Prerequisites
 
-- [Deno 2.9+](https://deno.land) (aio tracks the latest stable Deno)
+- [Deno 2.9+](https://deno.land), 2.9.7 or newer recommended — older 2.9 starts
+  with a warning (aio tracks the latest stable Deno)
 - Electron: nothing — dev auto-installs it, a compiled binary fetches it once
   (`deno task install:electron` only pre-downloads for a checkout)
 

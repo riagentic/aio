@@ -62,7 +62,7 @@ import {
   inferredIdFallbackWarning,
   resolveAppId,
 } from "./single-instance-lock.ts";
-import { assertDenoVersion } from "./deno-version.ts";
+import { assertDenoVersion, oldDenoWarning } from "./deno-version.ts";
 import { removalMessage, removalOf } from "../state/removals.ts";
 import { join, resolve } from "@std/path";
 import { formatText } from "../diagnostics/logger-format.ts";
@@ -412,6 +412,8 @@ async function _runAsApp(a?: any, b?: any): Promise<AioApp<any, any>> {
   } else if (fc.memory) {
     validateMemoryConfig(fc.memory as Record<string, unknown>);
   }
+  const oldDeno = oldDenoWarning(Deno.version.deno);
+  if (oldDeno) log.warn(oldDeno);
   // The tuning blocks (`circuitBreaker`, `dispatchStorm`, `budgets`,
   // `perfBudget`, `renderBudget`): a misspelled key or an unusable number
   // there turned the guard off in silence. Said, not refused — each booted

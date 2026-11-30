@@ -5,10 +5,25 @@ import {
   assertDenoVersion,
   meetsMinDeno,
   MIN_DENO,
+  oldDenoWarning,
+  TESTED_DENO,
 } from "../src/server/deno-version.ts";
 
 Deno.test("deno-version: MIN_DENO is 2.9.0", () => {
   assertEquals(MIN_DENO, "2.9.0");
+});
+
+Deno.test("deno-version: a Deno between the floor and the tested one is warned about, no other", () => {
+  assertEquals(TESTED_DENO, "2.9.7");
+  for (const v of ["2.9.0", "2.9.2", "2.9.6"]) {
+    const w = oldDenoWarning(v);
+    assert(w?.includes(v) && w.includes("deno upgrade"), `${v}: ${w}`);
+  }
+  for (const v of ["2.8.3", "2.9.7", "2.9.8", "2.10.0", "3.0.0"]) {
+    assertEquals(oldDenoWarning(v), null, v);
+  }
+  // The suite itself runs on a tested one.
+  assertEquals(oldDenoWarning(Deno.version.deno), null);
 });
 
 Deno.test("deno-version: exact floor and above pass", () => {

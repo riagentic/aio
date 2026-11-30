@@ -25,6 +25,8 @@
 - Windows: a versioned install opened in another letter case keeps its version
   store through an update. It read as a flat install, and the update replaced
   the stable link with a file.
+- Deno 2.9.0–2.9.6 start with a warning: 2.9.7 is the oldest Deno the whole
+  suite passes on. The floor (2.9.0) is unchanged.
 - Windows: a title cut at 128 units inside a surrogate pair gives the window and
   its shortcut one AppUserModelID.
 
