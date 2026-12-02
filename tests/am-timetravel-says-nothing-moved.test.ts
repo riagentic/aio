@@ -32,6 +32,11 @@ const counter = cell(CELL, {
   },
 });
 
+/** A line the in-process server's logger printed (`2026-11-27 07:12:34.627…`),
+ *  not the command: it shares this console. A reduce over its budget on a
+ *  loaded laptop printed a perf line mid-command, and the JSON did not parse. */
+const LOGGED = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/;
+
 async function capture(fn: () => Promise<void>): Promise<unknown> {
   const lines: string[] = [];
   const realLog = console.log;
@@ -41,7 +46,10 @@ async function capture(fn: () => Promise<void>): Promise<unknown> {
   } finally {
     console.log = realLog;
   }
-  return JSON.parse(lines.join("\n"));
+  const plain = (l: string) => l.replace(/\x1b\[[0-9;]*m/g, "");
+  return JSON.parse(
+    lines.filter((l) => !LOGGED.test(plain(l))).join("\n"),
+  );
 }
 
 Deno.test({

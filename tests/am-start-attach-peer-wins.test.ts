@@ -190,13 +190,34 @@ Deno.test({
           am("start", "--json", "--wait=60"),
           am("start", "--json", "--wait=60"),
         ]);
-        const pids = [a, b].map((r) => { // aio-ok: two literal results
-          assertEquals(r.code, 0, `round ${round}: ${r.all}`);
-          const doc = JSON.parse(r.out.trim().split("\n").at(-1)!);
+        // A start that arrives once the other's app is fully UP is a second
+        // start of a running app, and "already running" is its answer — on a
+        // loaded machine one `deno run` can take longer to load than the
+        // other's whole boot. Allowed only naming a SERVING app (a real port)
+        // that the other start reported: "already running … port 0" for an
+        // app still booting is the race this test exists for.
+        const docs = [a, b].map((r) => ({ // aio-ok: two literal results
+          r,
+          doc: JSON.parse(r.out.trim().split("\n").at(-1)!),
+        }));
+        const started = docs.filter((d) => d.r.code === 0);
+        assert(started.length >= 1, `round ${round}: neither started`);
+        for (const { r, doc } of started) {
           assertEquals(doc.status, "started", `round ${round}: ${r.all}`);
-          return doc.pid;
-        });
-        assertEquals(pids[0], pids[1], `round ${round}: two apps`);
+        }
+        const pid = started[0]!.doc.pid;
+        for (const { r, doc } of docs) {
+          if (r.code === 0) {
+            assertEquals(doc.pid, pid, `round ${round}: two apps`);
+            continue;
+          }
+          const m = /^already running: .* \(pid (\d+), port (\d+)\)$/.exec(
+            doc.error ?? "",
+          );
+          assert(m, `round ${round}: ${r.all}`);
+          assertEquals(Number(m[1]), pid, `round ${round}: two apps`);
+          assert(Number(m[2]) > 0, `round ${round}: refused while booting`);
+        }
         const s = await am("stop", "--json");
         assertEquals(s.code, 0, s.all);
       }

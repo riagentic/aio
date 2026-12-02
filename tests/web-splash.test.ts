@@ -170,9 +170,21 @@ Deno.test("web splash: iOS launch images — every listed screen, its exact medi
 const CHROME = findChromium();
 
 /** Times the page reports: the first paint, the mount, the fade's start, the
- *  removal — and whether the splash covered the page at the mount. */
+ *  removal — and whether the splash covered the page at the mount. `stall` is
+ *  how late the page's own timers ran between the mount and the fade: a machine
+ *  under load holds every timer (measured: 1.2 s on a Windows laptop running
+ *  the suite), and that is not the splash's delay. */
 const PROBE = `(() => {
-  const p = window.__probe = {};
+  const p = window.__probe = { stall: 0 };
+  let beat = performance.now();
+  const late = () => {
+    const now = performance.now();
+    if (p.mount !== undefined && p.hide === undefined) {
+      p.stall += Math.max(0, now - Math.max(beat, p.mount) - 50);
+    }
+    beat = now;
+  };
+  setInterval(late, 50);
   new MutationObserver(() => {
     const now = performance.now(), r = document.getElementById("root");
     const s = document.getElementById("aio-splash");
@@ -182,7 +194,10 @@ const PROBE = `(() => {
       const top = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
       p.coveredAtMount = !!(s && s.contains(top));
     }
-    if (s && s.style.opacity === "0" && p.hide === undefined) p.hide = now;
+    if (s && s.style.opacity === "0" && p.hide === undefined) {
+      late();
+      p.hide = now;
+    }
     if (!s && p.seen && p.gone === undefined) p.gone = now;
   }).observe(document, { subtree: true, childList: true, attributes: true });
 })()`;
@@ -265,6 +280,7 @@ Deno.test({
         hide?: number;
         gone?: number;
         coveredAtMount?: boolean;
+        stall: number;
         paint: number;
       };
       const run = async (page: string, mountMs: number): Promise<Probe> => {
@@ -291,7 +307,10 @@ Deno.test({
         JSON.stringify(fast),
       );
       assert(fast.hide! - fast.paint >= 1500, JSON.stringify(fast));
-      assert(fast.hide! - fast.paint < 2500, JSON.stringify(fast));
+      assert(
+        fast.hide! - fast.paint < 2500 + fast.stall,
+        JSON.stringify(fast),
+      );
       assert(fast.gone! >= fast.hide!, JSON.stringify(fast));
 
       // Mounted before the first paint: still minMs from the PAINT (measured
@@ -301,13 +320,19 @@ Deno.test({
       // same moment.)
       assert(early.mount! < early.paint + 1, JSON.stringify(early));
       assert(early.hide! - early.paint >= 1500, JSON.stringify(early));
-      assert(early.hide! - early.paint < 2500, JSON.stringify(early));
+      assert(
+        early.hide! - early.paint < 2500 + early.stall,
+        JSON.stringify(early),
+      );
 
       // minMs 0, a slow mount: never before the mount, and right after it.
       const slow = await run("0", 800);
       assert(slow.coveredAtMount, JSON.stringify(slow));
       assert(slow.hide! >= slow.mount!, JSON.stringify(slow));
-      assert(slow.hide! - slow.mount! < 300, JSON.stringify(slow));
+      assert(
+        slow.hide! - slow.mount! < 300 + slow.stall,
+        JSON.stringify(slow),
+      );
 
       // Gone means gone: the button is on top and takes a real click.
       assertEquals(await js(`document.getElementById("aio-splash")`), null);

@@ -16,6 +16,23 @@ import { localEndpoint, localIdle } from "./local-endpoint-helper.ts";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Wait until `ok()` holds (10 s cap). Every step here waited a fixed 50 or
+ *  100 ms for a frame, and on a loaded machine the frame came later: "should
+ *  receive initial state" with none received yet. */
+async function until(ok: () => boolean, lines: string[]): Promise<void> {
+  const end = Date.now() + 10_000;
+  while (!ok()) {
+    if (Date.now() > end) {
+      throw new Error(`no such frame within 10s; got: ${lines.join(" | ")}`);
+    }
+    await wait(10);
+  }
+}
+
+/** Wait until `lines` holds `n` frames. */
+const reach = (lines: string[], n: number) =>
+  until(() => lines.length >= n, lines);
+
 // Helper: connect to UDS and read all NDJSON lines
 async function connectAndRead(
   socketPath: string,
@@ -70,7 +87,7 @@ Deno.test("aio27: subs frame is handled (not dropped as malformed)", async () =>
   await wait(50);
 
   const { conn, lines } = await connectAndRead(socketPath);
-  await wait(50);
+  await reach(lines, 1);
 
   // Initial state should arrive
   assertEquals(lines.length, 1, "should receive initial state");
@@ -80,7 +97,7 @@ Deno.test("aio27: subs frame is handled (not dropped as malformed)", async () =>
 
   // Send a subs frame — this used to cause "uds: malformed message"
   send(conn, '{"v":2,"t":"subs","d":{"subs":["counter"]}}');
-  await wait(100);
+  await reach(lines, 2); // the answer: the frame was handled
 
   // Should NOT have "malformed message" in debug
   const hasMalformed = debugMsgs.some((m) => m.includes("malformed"));
@@ -111,7 +128,7 @@ Deno.test("aio27: subs frame sends filtered state immediately", async () => {
   await wait(50);
 
   const { conn, lines } = await connectAndRead(socketPath);
-  await wait(50);
+  await reach(lines, 1);
 
   // Initial: full state (unfiltered)
   assertEquals(lines.length, 1);
@@ -123,7 +140,7 @@ Deno.test("aio27: subs frame sends filtered state immediately", async () => {
 
   // Subscribe to only "counter"
   send(conn, '{"v":2,"t":"subs","d":{"subs":["counter"]}}');
-  await wait(100);
+  await reach(lines, 2);
 
   // Should receive filtered state (only counter)
   assertEquals(
@@ -169,11 +186,11 @@ Deno.test("aio27: subs with '*' means subscribe-all (no filtering)", async () =>
   await wait(50);
 
   const { conn, lines } = await connectAndRead(socketPath);
-  await wait(50);
+  await reach(lines, 1);
 
   // First subscribe to subset
   send(conn, '{"v":2,"t":"subs","d":{"subs":["a"]}}');
-  await wait(100);
+  await reach(lines, 2);
 
   const filtered = JSON.parse(lines[1]!).d;
   assertEquals(filtered.a, 1);
@@ -181,7 +198,7 @@ Deno.test("aio27: subs with '*' means subscribe-all (no filtering)", async () =>
 
   // Now subscribe to "*" — should get full state
   send(conn, '{"v":2,"t":"subs","d":{"subs":["*"]}}');
-  await wait(100);
+  await reach(lines, 3);
 
   const full = JSON.parse(lines[2]!).d;
   assertEquals(full.a, 1);
@@ -210,11 +227,11 @@ Deno.test("aio27: broadcastState sends filtered state per client subscription", 
   await wait(50);
 
   const { conn, lines } = await connectAndRead(socketPath);
-  await wait(50);
+  await reach(lines, 1);
 
   // Subscribe to only "counter"
   send(conn, '{"v":2,"t":"subs","d":{"subs":["counter"]}}');
-  await wait(100);
+  await reach(lines, 2);
 
   // Record line count after subscription response
   const beforeBroadcast = lines.length;
@@ -222,7 +239,7 @@ Deno.test("aio27: broadcastState sends filtered state per client subscription", 
   // Change state and broadcast
   stateVal = 2;
   uds.broadcastState();
-  await wait(100);
+  await reach(lines, beforeBroadcast + 1);
 
   // Should have received a new message
   assertEquals(
@@ -277,7 +294,7 @@ Deno.test("aio27: broadcastState(true) forces full state (resets delta tracking)
   await wait(50);
 
   const { conn, lines } = await connectAndRead(socketPath);
-  await wait(100);
+  await reach(lines, 1);
 
   // First broadcast (after initial) — should be delta or skip
   stateVal = 2;
@@ -287,7 +304,10 @@ Deno.test("aio27: broadcastState(true) forces full state (resets delta tracking)
   // Force broadcast — should send a full "state" frame (not patches)
   stateVal = 3;
   uds.broadcastState(true);
-  await wait(100);
+  await until(() => {
+    const f = JSON.parse(lines.at(-1)!);
+    return f.t === "state" && f.d?.counter?.value === 3;
+  }, lines);
 
   const last = JSON.parse(lines[lines.length - 1]!);
   assertEquals(
@@ -322,11 +342,11 @@ Deno.test("aio27: changing subscriptions updates filter correctly", async () => 
   await wait(50);
 
   const { conn, lines } = await connectAndRead(socketPath);
-  await wait(50);
+  await reach(lines, 1);
 
   // Subscribe to "a"
   send(conn, '{"v":2,"t":"subs","d":{"subs":["a"]}}');
-  await wait(100);
+  await reach(lines, 2);
   const sub1 = JSON.parse(lines[lines.length - 1]!).d;
   assertEquals(sub1.a.x, 1);
   assertEquals(sub1.b, undefined);
@@ -334,7 +354,7 @@ Deno.test("aio27: changing subscriptions updates filter correctly", async () => 
 
   // Change to "b", "c"
   send(conn, '{"v":2,"t":"subs","d":{"subs":["b","c"]}}');
-  await wait(100);
+  await reach(lines, 3);
   const sub2 = JSON.parse(lines[lines.length - 1]!).d;
   assertEquals(sub2.a, undefined, "a must be excluded after re-subscription");
   assertEquals(sub2.b.y, 2);

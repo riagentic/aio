@@ -68,12 +68,33 @@ testCell(
         imports: await repoImports(),
       }),
     );
+    // The stand-in lives only while this file does: a start that came up
+    // AFTER the test gave up on it (a cold compile on a loaded laptop) was
+    // past the finally's kill, held its lock into the next run, and failed
+    // that run's start. Removing the file ends it, late or not.
+    const alive = `${sandbox}/alive`;
+    await Deno.writeTextFile(alive, "");
     await Deno.writeTextFile(
       `${proj}/src/app.ts`,
-      `import { writeLock } from ${JSON.stringify(LOCK_MOD)};
-writeLock({ appId: "${APP}", pid: Deno.pid, port: 0, startedAt: Date.now(),
-  status: "started", cwd: Deno.cwd(), home: "${sandbox}/apphome" });
-setInterval(() => {}, 1000);
+      `import * as lock from ${JSON.stringify(LOCK_MOD)};
+const home = ${JSON.stringify(`${sandbox}/apphome`)};
+const ALIVE = ${JSON.stringify(alive)};
+const gone = () => {
+  try {
+    Deno.statSync(ALIVE);
+    return false;
+  } catch {
+    return true;
+  }
+};
+if (gone()) Deno.exit(0);
+lock.writeLock({ appId: "${APP}", pid: Deno.pid, port: 0, startedAt: Date.now(),
+  status: "started", cwd: Deno.cwd(), home });
+setInterval(() => {
+  if (!gone()) return;
+  lock.removeLock(lock.lockKey("${APP}", home));
+  Deno.exit(0);
+}, 300);
 `,
     );
     // Compile the stand-in first (as tests/amui-manager.test.ts does): this
@@ -112,6 +133,7 @@ setInterval(() => {}, 1000);
         `expected "started proj" and one running row; got ${report}`,
       );
     } finally {
+      await Deno.remove(alive);
       for (const i of instances(APP)) {
         try {
           Deno.kill(i.pid, "SIGKILL");

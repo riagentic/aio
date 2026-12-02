@@ -478,13 +478,16 @@ Deno.test("shutdown: the stores always get their floor, and a healthy stop is ne
     const cut = warns.filter((w) => w.includes("did not finish"));
     return { done, cut, took: Date.now() - t0 };
   };
-  // Fixed times, NOT sized from the constant: four closes of 40 ms need 160 ms
-  // of the 200; one of 300 ms does not fit it.
+  // Fixed times, NOT sized from the constant: four closes of 10 ms need 40 ms
+  // of the 200; one of 300 ms does not fit it. Not 40 ms each: a Windows timer
+  // fires on a ~16 ms tick, and four of them under load outran the 200 ms
+  // (the last store was cut on a real laptop).
+  const STORE_MS = 10;
   const stores = (done: string[], sqliteMs: number) => ({
     asyncDb: { close: takes(sqliteMs, "sqlite", done) },
-    kvDb: { close: takes(40, "kv", done) },
-    sessionStore: { close: takes(40, "sessions", done) },
-    userStore: { close: takes(40, "users", done) },
+    kvDb: { close: takes(STORE_MS, "kv", done) },
+    sessionStore: { close: takes(STORE_MS, "sessions", done) },
+    userStore: { close: takes(STORE_MS, "users", done) },
   });
   const mark = (name: string, done: string[]) => () => void done.push(name);
   const [hung, tooSlow, healthy, slowStore, short, late] = await Promise
@@ -492,7 +495,7 @@ Deno.test("shutdown: the stores always get their floor, and a healthy stop is ne
       // A server close that never returns: the stores still close.
       run((d) => ({
         getServer: () => ({ shutdown: never }),
-        ...stores(d, 40),
+        ...stores(d, STORE_MS),
       })),
       // …inside their floor and no further: a 300 ms close is cut at 200, and
       // the stores after it still get their turn.
@@ -507,7 +510,7 @@ Deno.test("shutdown: the stores always get their floor, and a healthy stop is ne
       // finishes as it always did: nothing is cut, nothing is added.
       run((d) => ({
         getServer: () => ({ shutdown: takes(4900, "server", d) }),
-        ...stores(d, 40),
+        ...stores(d, STORE_MS),
       })),
       // The floor is a FLOOR: a store that needs longer, on a stop with the
       // budget still in hand, has the budget.
@@ -545,7 +548,10 @@ Deno.test("shutdown: the stores always get their floor, and a healthy stop is ne
     );
     // A timer never fires early: the server had the WHOLE budget before it was
     // cut, and the floor came on top of it.
-    assert(hung.took >= TEARDOWN_TIMEOUT_MS + 160, `took ${hung.took}ms`);
+    assert(
+      hung.took >= TEARDOWN_TIMEOUT_MS + 4 * STORE_MS,
+      `took ${hung.took}ms`,
+    );
     assert(
       hung.took <= TEARDOWN_TIMEOUT_MS + STORES_RESERVE_MS + 150,
       `an overrun stop took ${hung.took}ms`,

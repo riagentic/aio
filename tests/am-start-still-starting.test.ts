@@ -157,11 +157,12 @@ Deno.test({
       pidsIn(first.out + first.err).forEach((p) => seen.add(p));
       assertEquals(first.code, 1, `${first.out}\n${first.err}`);
       // 10 s, counted from the app's first line when Deno's package setup
-      // came before it (a new app dir) — so a second or two more.
-      assert(
-        /still starting after 1\ds /.test(first.out + first.err),
-        `${first.out}\n${first.err}`,
-      );
+      // came before it (a new app dir; `am` says so): usually a second or two
+      // more, 10 s on a loaded Windows VM — so only without it is it 10 s.
+      const said = first.out + first.err;
+      const secs = Number(/still starting after (\d+)s /.exec(said)?.[1]);
+      assert(secs >= 10, said);
+      assert(secs < 20 || /first run: Deno is/.test(said), said);
       assert(
         !/not responding/.test(first.out + first.err),
         `a booting app is not "not responding":\n${first.out}\n${first.err}`,
