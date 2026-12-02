@@ -266,7 +266,11 @@ Deno.test("scaffold: the task set is the promised one, and every task resolves",
 
 type Manifest = {
   builtAt: string;
-  targets: { target: string; ok: boolean; artifacts: { file: string }[] }[];
+  targets: {
+    target: string;
+    ok: boolean;
+    artifacts: { file: string; bytes: number }[];
+  }[];
 };
 
 async function manifest(dir: string): Promise<Manifest> {
@@ -277,7 +281,33 @@ async function distNames(dir: string): Promise<string[]> {
   for await (const e of Deno.readDir(join(dir, "dist"))) names.push(e.name);
   return names.sort();
 }
-const sansTime = (m: Manifest) => ({ ...m, builtAt: "" });
+/** What two builds of one tree must agree on. Not the time, and a binary's
+ *  size only to the last few bytes: `deno compile` writes a random u64
+ *  (`code_cache_key`) as DECIMAL text into every binary's header, so two
+ *  builds of one tree differ by its digits, padded to 8 (measured: 18, 19 and
+ *  20 digits in three builds; 8 bytes between two of them in a release check).
+ *  A u64 has 1–20 digits: at most 19 apart. */
+const KEY_SLACK = 24;
+function assertSameManifest(b: Manifest, a: Manifest): void {
+  const sizes = (m: Manifest) =>
+    m.targets.flatMap((t) => t.artifacts.map((f) => f.bytes));
+  const plain = (m: Manifest) => ({
+    ...m,
+    builtAt: "",
+    targets: m.targets.map((t) => ({
+      ...t,
+      artifacts: t.artifacts.map((f) => ({ ...f, bytes: 0 })),
+    })),
+  });
+  assertEquals(plain(b), plain(a));
+  const sa = sizes(a);
+  sizes(b).forEach((n, i) =>
+    assert(
+      n > 0 && Math.abs(n - sa[i]!) <= KEY_SLACK,
+      `artifact ${i}: ${n} bytes, and ${sa[i]} from the other spelling`,
+    )
+  );
+}
 
 Deno.test({
   name: "e2e: deno task build and am build write the same dist/ and manifest",
@@ -294,7 +324,7 @@ Deno.test({
 
       const b = await am(dir, "build");
       assertEquals(b.code, 0, b.err + b.out);
-      assertEquals(sansTime(await manifest(dir)), sansTime(mA));
+      assertSameManifest(await manifest(dir), mA);
       assertEquals(await distNames(dir), namesA);
     } finally {
       await Deno.remove(dir, { recursive: true });
@@ -318,7 +348,7 @@ Deno.test({
 
       const b = await am(dir, "compile");
       assertEquals(b.code, 0, b.err + b.out);
-      assertEquals(sansTime(await manifest(dir)), sansTime(mA));
+      assertSameManifest(await manifest(dir), mA);
       assertEquals(await distNames(dir), namesA);
     } finally {
       await Deno.remove(dir, { recursive: true });

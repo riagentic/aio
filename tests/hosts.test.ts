@@ -509,6 +509,8 @@ type Host = {
   launch(fx: string, root: string, env: Record<string, string>): Run;
   /** Checks against the LIVE process during the read step. */
   whileUp?(run: Run, root: string): Promise<void>;
+  /** Checks once the process that `whileUp` looked at has exited. */
+  whenDown?(): void;
   /** Checks on disk after the write step (the host's own extra stores). */
   afterWrite?(data: string, last: string): void;
   /** The app stays up after boot (\`holdOnRead\`), so the disk can be read
@@ -565,9 +567,18 @@ const standalone = (store: "native" | "localStorage"): Host => ({
     ),
 });
 
+const TCP_HELD =
+  `the packaged app (no transport flag, no --expose) holds a TCP listen ` +
+  `socket — its default must be the local socket only`;
+
 let appImage = "";
 /** `unattributedTcpListeners()` before the packaged app starts. */
 let tcpBefore = new Set<string>();
+/** The ones that came while it was up, and stayed. Whose they are only its
+ *  STOP can say: another program's opens beside it just as well (its owner as
+ *  unreadable — a packaged app of another session), and is still there when
+ *  this app is gone. */
+let tcpSuspects: string[] = [];
 
 /** The server host, in each persist layout: \`single\` rewrites one document,
  *  \`multi\` keeps a ROW per cell — and deletes a row only when it knows the
@@ -669,16 +680,20 @@ const HOSTS: Host[] = [
       // 1. The default door: NO TCP listen socket anywhere in the tree —
       //    the readable processes by pid, and the runtime, which is
       //    non-dumpable (its descriptors are root-only), by what of this
-      //    user's no readable process holds and was not there before.
-      assertEquals(
-        [
-          ...tcpListeners(pids),
-          ...[...unattributedTcpListeners()].filter((l) => !tcpBefore.has(l)),
-        ],
-        [],
-        `the packaged app (no transport flag, no --expose) holds a TCP ` +
-          `listen socket — its default must be the local socket only`,
-      );
+      //    user's no readable process holds, was not there before, and goes
+      //    with the app (`whenDown`).
+      assertEquals(tcpListeners(pids), [], TCP_HELD);
+      // Twice, apart: a socket opened or handed over between the two reads
+      // one look is made of (the owners, then the table) is in one of them.
+      const came = () =>
+        [...unattributedTcpListeners()].filter((l) => !tcpBefore.has(l));
+      const first = came();
+      tcpSuspects = [];
+      if (first.length) {
+        await new Promise((r) => setTimeout(r, 1000));
+        const still = new Set(came());
+        tcpSuspects = first.filter((l) => still.has(l));
+      }
       // 2. From outside, over the app's own local socket: the \`ctl\` frame
       //    is the control plane \`am\` uses, HTTP-shaped and routed through
       //    the server's own handler (uds.ts) — the same door, other side. A
@@ -741,6 +756,10 @@ const HOSTS: Host[] = [
         `the packaged window's document has no CSP <meta>: ` +
           JSON.stringify(doors),
       );
+    },
+    whenDown: () => {
+      const left = unattributedTcpListeners();
+      assertEquals(tcpSuspects.filter((l) => !left.has(l)), [], TCP_HELD);
     },
   },
 ];
@@ -811,6 +830,7 @@ async function runStep(
       `${host.name}: ${step} exited ${status.code}\n${run.log().slice(-6000)}`,
     );
     await run.done;
+    if (step === "read" && host.holdsOnBoot) host.whenDown?.();
     return { ...report, log: run.log() };
   } finally {
     await kill(run.proc);

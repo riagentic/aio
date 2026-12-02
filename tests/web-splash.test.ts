@@ -299,7 +299,8 @@ Deno.test({
       };
 
       // minMs 1500, a fast mount: the splash covers the mounted app, and
-      // goes 1500 ms after the first paint — not at the mount.
+      // goes 1500 ms after the first paint — not at the mount (nor before a
+      // mount the machine held back past that).
       const fast = await run("1500", 50);
       assert(fast.coveredAtMount, JSON.stringify(fast));
       assert(
@@ -308,18 +309,26 @@ Deno.test({
       );
       assert(fast.hide! - fast.paint >= 1500, JSON.stringify(fast));
       assert(
-        fast.hide! - fast.paint < 2500 + fast.stall,
+        fast.hide! - Math.max(fast.paint + 1500, fast.mount!) <
+          1000 + fast.stall,
         JSON.stringify(fast),
       );
       assert(fast.gone! >= fast.hide!, JSON.stringify(fast));
 
       // Mounted before the first paint: still minMs from the PAINT (measured
       // on a real bundle: a wait from the script's own time was 42 ms short).
-      const early = await run("early1500", -1);
-      // (`paint` is whole milliseconds, `mount` is not: 428.1 vs 428 is the
-      // same moment.)
+      // The slow sheet only makes that order likely: a machine that delivers
+      // the bundle later than the sheet paints first. Such a load is the
+      // ordinary case again, so the page is loaded anew until one mounts first.
+      let early!: Probe;
+      for (let i = 0; i < 5; i++) {
+        early = await run(`early1500/?${i}`, -1);
+        assert(early.hide! - early.paint >= 1500, JSON.stringify(early));
+        // (`paint` is whole milliseconds, `mount` is not: 428.1 vs 428 is the
+        // same moment.)
+        if (early.mount! < early.paint + 1) break;
+      }
       assert(early.mount! < early.paint + 1, JSON.stringify(early));
-      assert(early.hide! - early.paint >= 1500, JSON.stringify(early));
       assert(
         early.hide! - early.paint < 2500 + early.stall,
         JSON.stringify(early),

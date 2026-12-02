@@ -215,6 +215,46 @@ async function withLines(
 const APP = (n: number) =>
   `export default function App() { return <main>${n}</main>; }\n`;
 
+/** How long a close takes with nothing wedged, here and now. */
+async function plainCloseMs(): Promise<number> {
+  const { aio, cell } = await import("../mod.ts");
+  const dir = await tempDir("aio-close-plain-");
+  await Deno.writeTextFile(join(dir, "App.tsx"), APP(0));
+  const port = freePort();
+  try {
+    const app = await aio.run({
+      cells: [cell("dcbp", { state: { n: 0 }, methods: {} })],
+      appId: "test-close-plain",
+      client: "browser",
+      persist: true,
+      libraryMode: true,
+      port,
+      baseDir: dir,
+    });
+    let t0 = performance.now();
+    try {
+      await graphVerdict(port); // the boot's own esbuild work is over
+    } finally {
+      t0 = performance.now();
+      await app.close();
+    }
+    return performance.now() - t0;
+  } finally {
+    await dropTempDir(dir);
+  }
+}
+
+/** What a close beside a wedged esbuild may take: the stop's whole share
+ *  (wait AND reap), two fifths of the teardown, plus every other phase — as
+ *  long as a plain close, measured (it was assumed to be under a second: 1.2 s
+ *  at load 28), and a second of slack. Never the whole budget: that is the
+ *  defect itself. */
+const boundFor = (plain: number) =>
+  Math.min(
+    TEARDOWN_TIMEOUT_MS * 2 / 5 + 1000 + plain,
+    TEARDOWN_TIMEOUT_MS * 9 / 10,
+  );
+
 Deno.test({
   name:
     "close with a wedged esbuild service: bounded, said before it returns, and the database still closes",
@@ -230,6 +270,7 @@ Deno.test({
     let wedged: number | undefined;
     try {
       await withLines(async (lines) => {
+        const plain = await plainCloseMs();
         const app = await aio.run({
           cells: [cell("dcbw", { state: { n: 0 }, methods: {} })],
           appId: "test-close-wedged",
@@ -259,10 +300,8 @@ Deno.test({
           const ms = performance.now() - t0;
           const during = lines.slice(from);
           const atClose = lines.length;
-          // The stop's whole share (wait AND reap) is two fifths of the
-          // teardown; a second of slack for every other phase of this close.
           assert(
-            ms < TEARDOWN_TIMEOUT_MS * 2 / 5 + 1000,
+            ms < boundFor(plain),
             `close took ${ms.toFixed(0)} ms of a ${TEARDOWN_TIMEOUT_MS} ms ` +
               `teardown:\n${during.join("\n")}`,
           );
@@ -331,6 +370,7 @@ Deno.test({
     let wedged: number | undefined;
     try {
       await withLines(async (lines) => {
+        const plain = await plainCloseMs();
         const app = await aio.run({
           cells: [cell("dcbv", { state: { n: 0 }, methods: {} })],
           appId: "test-close-wedged-boot",
@@ -359,7 +399,7 @@ Deno.test({
           const during = lines.slice(from);
           const atClose = lines.length;
           assert(
-            ms < TEARDOWN_TIMEOUT_MS * 2 / 5 + 1000,
+            ms < boundFor(plain),
             `close took ${ms.toFixed(0)} ms of a ${TEARDOWN_TIMEOUT_MS} ms ` +
               `teardown:\n${during.join("\n")}`,
           );
