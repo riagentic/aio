@@ -199,16 +199,13 @@ or is small and known.
       phone (Back via OnBackPressedCallback, subframe navigation stays in the
       frame, a second camera request is denied); an Xcode build of the
       ios-client (a self-signed server now shows "untrusted"; check whether
-      recent iOS reports it as -1200, which still reads "unreachable").
-      Windows-only suspects, unproven on Linux: an ELEVATED app vs a
-      non-elevated am (PIPE_SDDL OW/SY, app.key DACL — ACCESS_DENIED?); a
-      symlinked versioned install launched in another case (`versionedInstall`
-      compares realPath case-sensitively); Start-Process
-      `-FilePath`/`-RedirectStandardOutput` are not LiteralPath (a path with
-      `[`/`]`); AUMID of a >128-unit title cut at a surrogate (TS keeps a lone
-      surrogate, the stub's format.rs gives U+FFFD). At 1.0.28: no Xcode (no
-      Apple ID), so the ios-client native build is unproven and named so in
-      docs/basics/support.md; the phone was not reachable over USB.
+      recent iOS reports it as -1200, which still reads "unreachable"). The four
+      Windows-only suspects were measured on 2026-11-30: `am start` with `[`/`]`
+      in a path, a versioned install in another letter case and the AUMID cut
+      were real and are fixed in 1.0.28; an ELEVATED app's pipe refuses a
+      non-elevated am by design (docs/clients/transports.md). At 1.0.28: no
+      Xcode (no Apple ID), so the ios-client native build is unproven and named
+      so in docs/basics/support.md; the phone was not reachable over USB.
 - [x] Bug-hunt round 8 (2026-11-14): kit (Tabs disabled stop, Modal initial
       focus, empty Pagination), React compat vs real React 19 (set-state during
       render, Object.is setter, ref cleanups, deps shape, island JSX props),

@@ -241,17 +241,43 @@ export function detachedSpawnSpec(
     // `<log>.err`, where a child's own stderr would be: PowerShell's error
     // went to the launcher's null stderr, so `am start` reported a dead pid
     // and quoted an empty log.
-    const ps = `try { $p = Start-Process -FilePath ${
-      q(denoBin)
-    } -ArgumentList ${q(argLine)} -RedirectStandardOutput ${
-      q(logFile)
-    } -RedirectStandardError ${
-      q(logFile + ".err")
-    } -PassThru -WindowStyle Hidden -ErrorAction Stop; [IO.File]::WriteAllText(${
-      q(logFile + ".pid")
-    }, [string]$p.Id) } catch { [IO.File]::WriteAllText(${
-      q(logFile + ".err")
-    }, [string]$_); exit 1 }`;
+    // `Start-Process` reads its paths as WILDCARDS and has no literal form:
+    // with `[` or `]` in the project folder or the log's path it started
+    // nothing ("the wildcard path … did not resolve to a file"). The folder
+    // goes in escaped, and as the PROCESS has it: PowerShell started in such
+    // a folder sits in its own (`Get-Location` is $PSHOME). A redirect file
+    // takes no escape (it does not exist yet), so such a log is reached
+    // through a junction in the temp dir, gone once the child holds its
+    // handles.
+    const bracketed = /[[\]]/.test(logFile);
+    const out = bracketed
+      ? "($j + '\\' + [IO.Path]::GetFileName($l))"
+      : q(logFile);
+    const err = bracketed
+      ? "($j + '\\' + [IO.Path]::GetFileName($l) + '.err')"
+      : q(logFile + ".err");
+    const link = bracketed
+      ? `$l = ${q(logFile)}; $j = [IO.Path]::Combine([IO.Path]::GetTempPath()` +
+        `, 'aio-log-' + [guid]::NewGuid().ToString('N')); ` +
+        `New-Item -ItemType Junction -Path $j -Target ` +
+        `([Management.Automation.WildcardPattern]::Escape(` +
+        `[IO.Path]::GetDirectoryName($l))) -ErrorAction Stop | Out-Null; `
+      : "";
+    const unlink = bracketed
+      ? " finally { if ($j -and [IO.Directory]::Exists($j)) { [IO.Directory]::Delete($j) } }"
+      : "";
+    const ps =
+      `try { ${link}$p = Start-Process -FilePath ${q(denoBin)} -ArgumentList ${
+        q(argLine)
+      } -WorkingDirectory ` +
+      `([Management.Automation.WildcardPattern]::Escape(` +
+      `[Environment]::CurrentDirectory)) -RedirectStandardOutput ${out} ` +
+      `-RedirectStandardError ${err} -PassThru -WindowStyle Hidden ` +
+      `-ErrorAction Stop; [IO.File]::WriteAllText(${
+        q(logFile + ".pid")
+      }, [string]$p.Id) } catch { [IO.File]::WriteAllText(${
+        q(logFile + ".err")
+      }, [string]$_); exit 1 }${unlink}`;
     return {
       cmd: "powershell",
       args: ["-NoProfile", "-NonInteractive", "-Command", ps],

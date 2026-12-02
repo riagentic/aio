@@ -99,6 +99,20 @@ Deno.test("install layout: the SAME containment holds with the Windows separator
       "\\",
     ),
   );
+  // Windows paths ignore case: the same install, started in another one.
+  assert(
+    versionedTargetMatches(
+      target,
+      versions.toLowerCase(),
+      "MYAPP.EXE",
+      "\\",
+    ),
+    "a versioned install opened in another letter case reads as a flat one",
+  );
+  // A POSIX path does not.
+  assert(
+    !versionedTargetMatches("/a/versions/1/App", "/a/versions", "app", "/"),
+  );
   // …and the POSIX shape still holds.
   assert(
     versionedTargetMatches(

@@ -107,11 +107,14 @@ function utf16z(s: string): Uint8Array<ArrayBuffer> {
 /** The AppUserModelID of an app's window — its title, the controls made
  *  spaces, trimmed, at most 128 UTF-16 units (the shell's limit) — or `""`
  *  for no title. ONE decider: the window sets it (`mainScriptAumid`) and the
- *  Start-menu shortcut carries it ({@link alignShortcutAumid}). Pure. */
+ *  Start-menu shortcut carries it ({@link alignShortcutAumid}). A cut through
+ *  a surrogate pair leaves U+FFFD, as the Windows stub's does: a lone half
+ *  was another id than the shortcut's. Pure. */
 export function appUserModelId(title: string | undefined): string {
   return (title ?? "")
     // deno-lint-ignore no-control-regex
-    .replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 128);
+    .replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 128)
+    .toWellFormed();
 }
 
 /** `{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}`, pid 5: PKEY_AppUserModel_ID. */

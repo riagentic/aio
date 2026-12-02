@@ -292,3 +292,37 @@ Deno.test({
     }
   },
 });
+
+Deno.test({
+  name:
+    "detached launch (Windows): a project folder and a log path with [ ] start the app",
+  ignore: Deno.build.os !== "windows",
+  async fn() {
+    const root = await tempDir("am-detached-brackets-");
+    try {
+      const dir = `${root}\\a [1] b`;
+      await Deno.mkdir(dir);
+      const log = `${dir}\\start.log`;
+      const spec = detachedSpawnSpec(
+        "windows",
+        ["eval", "console.log(Deno.cwd())"],
+        log,
+      );
+      const junctions = () =>
+        [...Deno.readDirSync(Deno.env.get("TEMP")!)].filter((e) =>
+          e.name.startsWith("aio-log-")
+        ).length;
+      const before = junctions();
+      await launchDetached(spec, log, { cwd: dir });
+      const said = async () => (await Deno.readTextFile(log)).trim();
+      for (let i = 0; i < 200 && await said().catch(() => "") === ""; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      const err = await Deno.readTextFile(`${log}.err`).catch(() => "");
+      assertEquals(await said().catch(() => ""), dir, err);
+      assertEquals(junctions(), before, "the junction outlived the launch");
+    } finally {
+      await dropTempDir(root);
+    }
+  },
+});

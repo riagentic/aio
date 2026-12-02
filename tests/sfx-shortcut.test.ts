@@ -691,6 +691,9 @@ Deno.test("alignShortcutAumid: the recorded shortcut gets the window's id; nothi
     // One id, the window's: mainScriptAumid's rule.
     assertEquals(appUserModelId(" a\u0001b "), "a b");
     assertEquals(appUserModelId("x".repeat(400)).length, 128);
+    // Cut through a surrogate pair: U+FFFD, as the stub's from_utf16_lossy.
+    const cut = appUserModelId("x".repeat(127) + "\u{1F600}");
+    assertEquals([cut.length, cut.at(-1)], [128, "\uFFFD"]);
   } finally {
     await dropTempDir(tmp);
   }

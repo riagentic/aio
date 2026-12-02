@@ -958,12 +958,15 @@ export async function versionedInstall(
   // app on every update.
   const versions = join(dir, "versions");
   const linkName = path.slice(dir.length + 1);
-  const dot = linkName.indexOf(".");
-  const base = dot === -1 ? linkName : linkName.slice(0, dot);
-  const ext = dot === -1 ? "" : linkName.slice(dot);
+  const name = target.slice(target.lastIndexOf(SEPARATOR) + 1);
+  const dot = name.indexOf(".");
   if (!versionedTargetMatches(target, versions, linkName, SEPARATOR)) {
     return null;
   }
+  // The name as it is ON DISK: Windows opens `app.exe` for `App.exe`, and the
+  // next version's file takes this name — the app's identity comes from it.
+  const base = dot === -1 ? name : name.slice(0, dot);
+  const ext = dot === -1 ? "" : name.slice(dot);
   return { dir, link: path, target, base, ext };
 }
 
@@ -983,8 +986,12 @@ export function versionedTargetMatches(
   linkName: string,
   sep: string,
 ): boolean {
-  if (!target.startsWith(versions + sep)) return false;
-  return target.slice(target.lastIndexOf(sep) + 1) === linkName;
+  // Windows paths ignore case, and only `target` has the case on disk: a
+  // versioned install started as `c:\\apps\\NOTES.exe` read as a flat one,
+  // and its update replaced the stable link with a file.
+  const same = (p: string) => sep === "\\" ? p.toLowerCase() : p;
+  if (!same(target).startsWith(same(versions + sep))) return false;
+  return same(target.slice(target.lastIndexOf(sep) + 1)) === same(linkName);
 }
 
 /** How the replacement gets into place.

@@ -204,6 +204,12 @@ hand each release, not a recorded gate. A pipe connection kept for a second
 request is not part of that run: keep-alive over a stream pair is pinned on
 Linux, by the differential test's stream-only connection.
 
+The pipe admits the account that created it and LocalSystem. An app started **as
+administrator** is refused to a program that is not: its `am status` says "not
+answering", and its `am stop` cannot ask the app to quit, so it ends the process
+(`"how": "killed"`) and `onStop` does not run. Stop such an app from an
+administrator terminal. An app on a TCP port is not affected.
+
 ## `routes` vs `serverFn` — what each costs you
 
 | you declare                | it needs            | so                                                                                                                                                                                                  |

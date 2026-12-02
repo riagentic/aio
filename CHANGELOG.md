@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.0.28 — the final release: the beta line ends, maintenance from here (2026-11-23)
+## v1.0.28 — the final release: the beta line ends, maintenance from here (2026-11-30)
 
 > Fixes and platform upkeep only; the public surface is unchanged (`check:api`).
 > The version has no suffix: the beta line ends here, and aio moves to
@@ -19,6 +19,14 @@
 - Windows: a local pipe keeps 16 spare instances (was 4) and a client waits up
   to 10 s (was 2) for a busy one — a burst of connects to a host under load no
   longer fails as "not accepting", as a unix socket's backlog never did.
+- Windows: `am start` (and amui's Start) starts an app whose folder or log path
+  has `[` or `]` in it. `Start-Process` read both as wildcards and started
+  nothing.
+- Windows: a versioned install opened in another letter case keeps its version
+  store through an update. It read as a flat install, and the update replaced
+  the stable link with a file.
+- Windows: a title cut at 128 units inside a surrogate pair gives the window and
+  its shortcut one AppUserModelID.
 
 ### Data and state
 
