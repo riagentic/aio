@@ -9,58 +9,76 @@
   {
     "target": "android",
     "env": "emulator",
-    "commit": "8c0f59b46",
-    "date": "2026-10-27",
+    "commit": "4cd1b3d64",
+    "date": "2026-11-27",
     "detail": "API 35: standalone (dispatch, durable native store — survives an instant kill and a background kill, rotation, light/dark live, android.colorScheme dark and light hold against the system, app.ts options baked — ui.theme/lang/dir reach the phone, persist: false a new install while an install holding state keeps it, a second app keeps its own storage, browser workers (module, classic+nested, three deep, assets mount), nativeFetch past an Origin-refusing API, a foreign iframe can neither read nor write the store, build.splash shown at launch and closed on load not before minMs) + signed release (keystore from the environment, APK + AAB, not debuggable, runs) + client (connect, server dispatch, a call made offline delivered, Back, unreachable, keyed --expose server by pairing code and by share link over http and over self-signed TLS — certificate pinned; wrong code, unknown and changed certificate refused; PAKE pairing (pairing.pake, 8-digit code, Cpace.kt) over TLS)"
   },
   {
     "target": "cli",
     "env": "binary",
-    "commit": "e65ca91b7",
-    "date": "2026-10-27",
+    "commit": "ea661fb62",
+    "date": "2026-12-02",
     "detail": "compiled cli-client ↔ compiled server, state printed"
+  },
+  {
+    "target": "ios route",
+    "env": "webkit engine",
+    "commit": "4cd1b3d64",
+    "date": "2026-11-27",
+    "detail": "WebKit 26.0 as iPhone 13 and iPad (gen 7): web build (render, tap, state across a reload, service worker controls, offline from the cache with the server gone — page, state, asset, deep route — no overflow, 16px controls, dark scheme) + server page (tap over WebSocket, reconnect, a call made offline delivered). Not Home Screen mode, backgrounding or the safe area"
   },
   {
     "target": "macos",
     "env": "native suite",
-    "commit": "8c0f59b46",
-    "date": "2026-10-27",
-    "detail": "2903 test files in 2 shard(s), 3043s",
-    "how": "deno task test on a macOS 14 (x86_64) VM; read from its suite log",
-    "passed": 15160,
+    "commit": "b2de74fc7",
+    "date": "2026-11-30",
+    "detail": "2992 test files in 2 shard(s), 2415s",
+    "how": "deno task test on a real Mac (macOS 27, Apple hardware), in an isolated lab home; read from its suite log",
+    "passed": 15614,
     "failed": 0,
-    "ignored": 350
+    "ignored": 328
   },
   {
     "target": "soak",
     "env": "72h",
-    "commit": "1eecfca48",
-    "date": "2026-09-10",
-    "detail": "4320min, slope 0.000 MB/min"
+    "commit": "93e7e9b1c",
+    "date": "2026-11-29",
+    "detail": "4320min, slope 0.001 MB/min"
   },
   {
     "target": "web",
     "env": "real-browser",
-    "commit": "e65ca91b7",
-    "date": "2026-10-27",
+    "commit": "ea661fb62",
+    "date": "2026-12-02",
     "detail": "chromium: surface → trigger → server state converged"
   },
   {
     "target": "windows",
     "env": "native suite",
-    "commit": "e65ca91b7",
-    "date": "2026-10-27",
-    "detail": "2903 test files in 4 shard(s), 3303s",
-    "how": "deno task test there; read from suite.log",
-    "passed": 14956,
+    "commit": "09fbb3fe6",
+    "date": "2026-11-30",
+    "detail": "2992 test files in 4 shard(s), 4845s",
+    "how": "deno task test on a native Windows 11 VM with a logged-in desktop, Developer Mode on; read from its suite log",
+    "passed": 15381,
     "failed": 0,
-    "ignored": 554
+    "ignored": 561
+  },
+  {
+    "target": "windows",
+    "env": "real hardware",
+    "commit": "09fbb3fe6",
+    "date": "2026-11-30",
+    "detail": "2992 test files in 4 shard(s), 6300s",
+    "how": "deno task test on a real Windows 11 laptop (not elevated), in an isolated lab home; read from its suite log",
+    "passed": 15382,
+    "failed": 0,
+    "ignored": 560
   },
   {
     "target": "windows",
     "env": "wine",
-    "commit": "a3a5c5b8b",
-    "date": "2026-10-27",
+    "commit": "4cd1b3d64",
+    "date": "2026-11-27",
     "detail": "14 cases"
   }
 ]

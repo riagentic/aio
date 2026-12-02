@@ -172,7 +172,7 @@ or is small and known.
       workstation again (2026-11-23).
 - [ ] The release gates on the rc commit: `check:release --require-proof`,
       `soak:72h` (the recorded one is at a commit in no tagged history), `lab`
-      (needs docker/podman). `soak:72h` is green at 493dd01bf (2026-11-29).
+      (needs docker/podman). `soak:72h` is green at 93e7e9b1c (2026-11-29).
       Open: `--require-proof` needs `windows (native suite)` (the VM) and
       `android (device)` (the phone) re-run.
 - [x] Proof rows still never recorded: `ios route` (needs
