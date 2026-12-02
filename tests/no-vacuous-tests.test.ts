@@ -16,7 +16,13 @@
 //   deno task check:vacuous --all           see every offender, ledger included
 //   deno task check:vacuous --print-ledger  regenerate the frozen list
 import { assertEquals } from "@std/assert";
-import { LEDGER, report, scan, verdict } from "../scripts/check-vacuous.ts";
+import {
+  blocks,
+  LEDGER,
+  report,
+  scan,
+  verdict,
+} from "../scripts/check-vacuous.ts";
 import { fromFileUrl } from "@std/path";
 
 Deno.test("no vacuous tests: the ledger of tests that prove nothing only shrinks", async () => {
@@ -24,4 +30,23 @@ Deno.test("no vacuous tests: the ledger of tests that prove nothing only shrinks
   const v = verdict(await scan(root), LEDGER);
   assertEquals(v.added, [], report(v));
   assertEquals(v.fixed, [], report(v));
+});
+
+Deno.test("no vacuous tests: a template nested in a `${…}` hole does not end the test early", () => {
+  // The inner backtick was read as the outer template's close; the rest of the
+  // hole became code, and its `)` ended the block there — the assertion below
+  // it unseen, the test reported as proving nothing.
+  const src = [
+    'Deno.test("nested", async () => {',
+    "  const s = `a ${",
+    "    JSON.stringify(`${x}/y`)",
+    "  }, d);`;",
+    "  assertEquals(s, s);",
+    "});",
+    'Deno.test("next", () => {});',
+  ].join("\n");
+  const [first, second] = blocks(src);
+  assertEquals(first?.name, "nested");
+  assertEquals(src.slice(first!.end - 2, first!.end + 1), "\n})");
+  assertEquals(second?.name, "next");
 });

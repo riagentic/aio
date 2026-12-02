@@ -366,6 +366,17 @@ export const LEDGER: readonly Mutation[] = [
   },
   {
     what:
+      "check:vacuous reads a backtick inside a `${…}` hole as the template's close — the test ends early, its assertions unseen",
+    file: "scripts/check-vacuous.ts",
+    find:
+      'else if (ch === "$" && src[k + 1] === "{") k = holeEnd(src, k + 2) + 1;',
+    replace: 'else if (ch === "$" && src[k + 1] === "{") k += 2;',
+    test: "tests/no-vacuous-tests.test.ts",
+    filter:
+      "no vacuous tests: a template nested in a `${…}` hole does not end the test early",
+  },
+  {
+    what:
       "the perf gate's retries run back to back, inside the one busy moment that made the metric red",
     file: "scripts/check-bench.ts",
     find: "    await wait(RETRY_GAP_MS);\n",

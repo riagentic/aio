@@ -177,7 +177,16 @@ export function mask(
       }
       blankLiteral(i + 1, k);
       i = Math.min(k + 1, n);
-    } else if (c === '"' || c === "'" || c === "`") {
+    } else if (c === "`") {
+      // To its REAL end: a `${…}` hole can hold a template of its own, and the
+      // first backtick inside it is not this one's close. Read as the close,
+      // the rest of the hole and the template after it turned into code and a
+      // closing paren in that text ended the test there — every assertion
+      // below it unseen, the test reported as proving nothing.
+      const k = templateEnd(src, i);
+      blankLiteral(i + 1, k);
+      i = Math.min(k + 1, n);
+    } else if (c === '"' || c === "'") {
       let k = i + 1;
       while (k < n) {
         if (src[k] === "\\") k += 2;
@@ -189,6 +198,48 @@ export function mask(
     } else i++;
   }
   return out.join("");
+}
+
+/** The index of the backtick that closes the template opened at `i` (or the
+ *  end of `src`), stepping over every `${…}` hole — and the strings, nested
+ *  templates and braces inside one. */
+function templateEnd(src: string, i: number): number {
+  const n = src.length;
+  let k = i + 1;
+  while (k < n) {
+    const ch = src[k];
+    if (ch === "\\") k += 2;
+    else if (ch === "`") return k;
+    else if (ch === "$" && src[k + 1] === "{") k = holeEnd(src, k + 2) + 1;
+    else k++;
+  }
+  return n;
+}
+
+/** The index of the `}` that closes a `${…}` hole whose code starts at `i`. */
+function holeEnd(src: string, i: number): number {
+  const n = src.length;
+  let depth = 0;
+  let k = i;
+  while (k < n) {
+    const ch = src[k];
+    if (ch === "`") k = templateEnd(src, k) + 1;
+    else if (ch === '"' || ch === "'") {
+      k++;
+      while (k < n && src[k] !== ch && src[k] !== "\n") {
+        k += src[k] === "\\" ? 2 : 1;
+      }
+      k++;
+    } else if (ch === "{") {
+      depth++;
+      k++;
+    } else if (ch === "}") {
+      if (depth === 0) return k;
+      depth--;
+      k++;
+    } else k++;
+  }
+  return n;
 }
 
 /** Forward brace/paren match from the index of an opening delimiter. */
