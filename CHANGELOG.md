@@ -186,7 +186,9 @@
   alone: it could remove a running aio-rs app's sockets. On Windows that opt-in
   check read `tests\x.ts` against the tasks' `tests/x.ts`, so `deno task test`
   failed there before running a test. The hand-split-path guard also reads amui
-  and the code inside template strings.
+  and the code inside template strings. `check:mutations` runs the rows whose
+  test opens real windows one at a time, as the suite does: two at once drew on
+  the one test display, and a colour read saw the other row's window.
 
 ## v1.0.27-beta — the boot split into one module per phase, and a CI workflow that runs the suite (2026-10-30)
 

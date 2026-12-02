@@ -117,6 +117,15 @@ export const REAL_WINDOW =
 /** A fixture a test file names (`fixtures/worker-x-app.ts`). */
 const FIXTURE_REF = /\bfixtures\/([\w.-]+\.tsx?)\b/g;
 
+/** The fixture files a test's source names, as `tests/fixtures/…`. Pure. */
+export function fixtureRefs(src: string): string[] {
+  return [
+    ...new Set(
+      [...src.matchAll(FIXTURE_REF)].map((m) => `tests/fixtures/${m[1]!}`),
+    ),
+  ];
+}
+
 /** Type-check every named fixture ONCE, each on its own, before any shard.
  *
  *  A `workers: "real"` test starts a Worker on a fixture entry, and `deno
@@ -1431,9 +1440,7 @@ if (import.meta.main) {
   await Promise.all(files.map(async (f) => {
     const src = await Deno.readTextFile(resolve(ROOT, f)).catch(() => "");
     if (REAL_WINDOW.test(src)) windowed.add(f);
-    for (const m of src.matchAll(FIXTURE_REF)) {
-      fixtures.add(join("tests", "fixtures", m[1]!));
-    }
+    for (const f of fixtureRefs(src)) fixtures.add(f);
   }));
   precheckTestRoot(named.length === 0);
   await primeRootModules();

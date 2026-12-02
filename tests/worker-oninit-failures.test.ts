@@ -38,19 +38,22 @@ async function answers(real: boolean): Promise<Record<string, unknown>> {
   });
   const boots = () =>
     (srv.state() as Record<string, { boots: number }>).wiAsync?.boots;
-  // The async onInit awaits, then dispatches: wait for its write to land.
-  for (let i = 0; i < 100 && boots() !== 1; i++) {
-    await new Promise((r) => setTimeout(r, 10));
-  }
+  const until = async (ok: () => boolean) => {
+    const end = Date.now() + 10_000;
+    while (!ok() && Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+  // The async onInit awaits, then dispatches: wait for its write to land. A
+  // second was too short for a thread under load (a full release check).
+  await until(() => boots() === 1);
   const calls: Record<string, string> = {};
   for (const [n, c] of Object.entries({ wiAsync, wiThrow, wiReject })) {
     calls[n] = await outcome((c as unknown as C).set(3));
   }
   calls.boom = await outcome((wiAsync as unknown as C).boom());
   // An error report crosses the thread after the call's reply.
-  for (let i = 0; i < 50 && errs.length < 3; i++) {
-    await new Promise((r) => setTimeout(r, 10));
-  }
+  await until(() => errs.length >= 3);
   return { boots: boots(), calls, errs: errs.sort() };
 }
 

@@ -92,6 +92,7 @@ export function rowOses(m: Pick<Mutation, "os">): (typeof Deno.build.os)[] {
 import { LEDGER_1 } from "./mutations/ledger-1.ts";
 import { fromFileUrl } from "@std/path";
 import { copy } from "@std/fs/copy";
+import { fixtureRefs, REAL_WINDOW } from "./test-shards.ts";
 
 export const LEDGER: readonly Mutation[] = [
   // The oldest rows live in scripts/mutations/ledger-1.ts (this file must
@@ -7261,11 +7262,54 @@ async function makeScratch(i: number): Promise<string> {
   return dir;
 }
 
+/** The rows' test files that open real windows (test-shards' own rule). */
+async function windowedTests(rows: Mutation[]): Promise<Set<string>> {
+  const tests = [...new Set(rows.map((m) => m.test))];
+  const srcs = await Promise.all(
+    tests.map((t) => Deno.readTextFile(`${ROOT}${t}`).catch(() => "")),
+  );
+  return new Set(tests.filter((_, i) => REAL_WINDOW.test(srcs[i]!)));
+}
+
+let windowTurn: Promise<unknown> = Promise.resolve();
+
+/** Rows whose test opens real windows run one at a time. They all draw on
+ *  the one nested display, centred in the same place, and a colour read that
+ *  lands on a parallel row's window is not this row's verdict: the GTK
+ *  dialog test's baseline read another job's window and the row was called
+ *  broken. The suite serializes these files for the same reason. */
+function inWindowTurn<T>(fn: () => Promise<T>): Promise<T> {
+  const run = windowTurn.then(fn);
+  windowTurn = run.catch(() => {});
+  return run;
+}
+
+/** The worker entries a real-worker test starts: the fixtures it names, when
+ *  it runs real workers at all. Pure. */
+export function workerEntries(src: string): string[] {
+  return /workers: "real"|workerEntry/.test(src) ? fixtureRefs(src) : [];
+}
+
+/** Type-check the test's worker entries before its run, as the suite does
+ *  (test-shards `precheckFixtures`). Deno checks an entry when the worker
+ *  starts, inside its 30 s ready deadline, and each mutation is a tree no
+ *  cache has seen: measured 5 s on idle cores, 0.3 s once checked. Past the
+ *  deadline an unmutated test read as red, and a mutated one as KILLED by a
+ *  mutation it never judged. An entry that does not check is the test's to
+ *  report. */
+async function precheckEntries(scratch: string, test: string): Promise<void> {
+  const src = await Deno.readTextFile(`${scratch}/${test}`);
+  for (const entry of workerEntries(src)) {
+    await sh(Deno.execPath(), ["check", "-q", entry], { cwd: scratch });
+  }
+}
+
 /** One `deno test` run, in a scratch tree. */
 async function runTest(
   scratch: string,
   m: Mutation,
 ): Promise<{ passed: number; failed: number; out: string; code: number }> {
+  await precheckEntries(scratch, m.test);
   const r = await sh(Deno.execPath(), [
     "test",
     "-A",
@@ -7500,11 +7544,14 @@ if (import.meta.main) {
   );
   const queue = [...entries];
   const results: Result[] = [];
+  const windowed = await windowedTests(entries);
   await Promise.all(scratches.map(async (dir) => {
     for (;;) {
       const m = queue.shift();
       if (!m) return;
-      const r = await check(dir, m).catch((e) => ({
+      const one = () => check(dir, m);
+      const turn = windowed.has(m.test) ? inWindowTurn(one) : one();
+      const r = await turn.catch((e) => ({
         m,
         verdict: "invalid" as const,
         line: 0,

@@ -21,6 +21,7 @@ import {
   type Mutation,
   rowOses,
   rowsForHost,
+  workerEntries,
 } from "../scripts/check-mutations.ts";
 import { fromFileUrl, join, toFileUrl } from "@std/path";
 import { dropTempDir, tempDir } from "../src/testing/temp-dir.ts";
@@ -295,4 +296,13 @@ Deno.test("mutation ledger: no row is run on an OS that ignores its test — the
     await dropTempDir(scratch);
   }
   assertEquals(bad, [], `\n  ${bad.join("\n\n  ")}\n`);
+});
+
+Deno.test("mutation gate: a real-worker test's entries are the fixtures it names, once each", () => {
+  const src = 'const E = import.meta.resolve("./fixtures/a-app.ts");\n' +
+    'import { x } from "./fixtures/a-app.ts";\n';
+  assertEquals(workerEntries(src), []);
+  assertEquals(workerEntries(src + 'run({ workers: "real" });'), [
+    "tests/fixtures/a-app.ts",
+  ]);
 });
