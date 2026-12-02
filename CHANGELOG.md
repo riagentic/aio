@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.0.28 — the final release: the beta line ends, maintenance from here (2026-11-30)
+## v1.0.28 — the final release: the beta line ends, maintenance from here (2026-12-02)
 
 > Fixes and platform upkeep only; the public surface is unchanged (`check:api`).
 > The version has no suffix: the beta line ends here, and aio moves to

@@ -76,12 +76,12 @@ in the code, and what a bump costs.
   refuses to start.
 - The oldest version the whole suite passes on is `TESTED_DENO`, 2.9.7, in the
   same file. 2.9.0–2.9.6 start with a warning. On 2026-11-30 the files that
-  failed on 2.9.0 were run on every 2.9.x: what fails there is fixed in Deno
-  itself — a closed local-socket connection is never freed (until 2.9.3), an
-  update's error for a missing `file://` channel is vague (until 2.9.1), and the
-  rest are the tests' own comparisons with Deno (until 2.9.6 and 2.9.7). The
-  whole-suite run on 2.9.0 did not finish — one test hangs there — so there may
-  be more.
+  failed on 2.9.0 were run on every 2.9.x. Traced to a fix in Deno itself: a
+  closed local-socket connection is never freed (until 2.9.3), an update's error
+  for a missing `file://` channel is vague (until 2.9.1), and the tests' own
+  comparisons with Deno (until 2.9.6 and 2.9.7). Not traced: one browser-profile
+  test fails up to 2.9.5 and passes from 2.9.6. The whole-suite run on 2.9.0 did
+  not finish — one test hangs there — so there may be more.
 - CI runs weekly on the newest Deno 2.x (`.github/workflows/ci.yml`,
   `schedule`), as well as on every push.
 - A red scheduled run with nothing pushed means a Deno release changed
