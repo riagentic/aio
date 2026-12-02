@@ -161,7 +161,10 @@ export async function dropTempDir(dir: string): Promise<void> {
   for (let i = 0;; i++) {
     try {
       await Deno.remove(dir, { recursive: true });
-      registry.delete(dir);
+      // Still registered: a killed browser's helper that outlived its reap
+      // writes its profile once more and RE-CREATES the folder after this
+      // removal — one leftover per few runs, with no one left to remove it.
+      // The exit sweep removes it again ("already gone" is the usual answer).
       pruneLockDirsOf(dir);
       return;
     } catch (e) {

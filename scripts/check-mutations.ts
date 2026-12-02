@@ -344,6 +344,28 @@ export const LEDGER: readonly Mutation[] = [
   },
   {
     what:
+      "a dropped temp dir leaves the exit sweep — a late writer's re-created folder outlives the run",
+    file: "src/testing/temp-dir.ts",
+    find: "      await Deno.remove(dir, { recursive: true });\n      // Still",
+    replace:
+      "      await Deno.remove(dir, { recursive: true });\n      registry.delete(dir);\n      // Still",
+    test: "tests/temp-dir-hygiene.test.ts",
+    filter:
+      "temp-dir: a dropped dir a late writer re-creates is still gone at exit",
+  },
+  {
+    what:
+      "the harness's app sandbox stays named in AIO_APPS_DIR after its file removed it — the next file's apps re-create it",
+    file: "tests/e2e-app-harness.ts",
+    find:
+      'if (Deno.env.get("AIO_APPS_DIR") === dir) Deno.env.delete("AIO_APPS_DIR");',
+    replace: 'if (Deno.env.get("AIO_APPS_DIR") === dir) void dir;',
+    test: "tests/temp-dir-hygiene.test.ts",
+    filter:
+      "temp-dir: the harness's app sandbox is per FILE — the next file never inherits a removed one",
+  },
+  {
+    what:
       "the perf gate's retries run back to back, inside the one busy moment that made the metric red",
     file: "scripts/check-bench.ts",
     find: "    await wait(RETRY_GAP_MS);\n",

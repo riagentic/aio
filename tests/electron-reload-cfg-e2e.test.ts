@@ -16,7 +16,7 @@
 //
 // Same gate and harness shape as tests/electron-route-change-e2e.test.ts:
 // opt in with ELECTRON_E2E=1, needs the tool-cache Electron (tests/electron-test-runtime.ts) and a display.
-import { childEnv } from "./e2e-app-harness.ts";
+import { childEnv, kill } from "./e2e-app-harness.ts";
 import { assert, assertEquals } from "@std/assert";
 import { join } from "@std/path";
 import { electronMainScriptUDS } from "../src/electron/electron.ts";
@@ -236,9 +236,10 @@ Deno.test({
         cdp.close();
       }
     } finally {
-      try {
-        proc?.kill();
-      } catch { /* aio-ok: already gone */ }
+      // The whole tree, reaped. A bare SIGTERM returned at once, and the
+      // window's Chromium went on writing its profile into the home removed
+      // below — re-creating it after the removal, one folder per run.
+      if (proc) await kill(proc);
       try {
         uds.shutdown();
       } catch { /* aio-ok: already stopped */ }

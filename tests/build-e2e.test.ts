@@ -1827,9 +1827,14 @@ Deno.test({
       };
 
       // The profile lives in a throwaway home, and the successor inherits it.
+      // Put back, not deleted: the environment is the PROCESS's, and
+      // `deno task test:build` runs the files after this one in it — they
+      // lost the runner's sandbox and fell back to one of their own.
+      const prevApps = Deno.env.get("AIO_APPS_DIR");
       Deno.env.set("AIO_APPS_DIR", home);
       const s = spawn(bin, [`--port=${port}`], keep);
-      Deno.env.delete("AIO_APPS_DIR");
+      if (prevApps === undefined) Deno.env.delete("AIO_APPS_DIR");
+      else Deno.env.set("AIO_APPS_DIR", prevApps);
       proc = s.proc;
       await waitForHttp(`http://127.0.0.1:${port}/__aio/health`, 60_000)
         .catch((e) => {

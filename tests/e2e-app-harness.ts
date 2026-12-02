@@ -293,7 +293,14 @@ function _childAppsDir(): string {
   Deno.env.set("AIO_APPS_DIR", dir);
   // …and removes it when the process ends: one per standalone run
   // (check:mutations runs each test that way) piled up in `check:orphans`.
+  //
+  // "Ends" is per FILE: `deno test a.ts b.ts` gives each file its own isolate,
+  // and this fires as each one ends — but the environment is the process's.
+  // Left set, the next file's apps were sent into the folder removed here and
+  // re-created it, with no one left to remove it (three apps per
+  // `test:build`). Cleared, the next file makes its own.
   globalThis.addEventListener("unload", () => {
+    if (Deno.env.get("AIO_APPS_DIR") === dir) Deno.env.delete("AIO_APPS_DIR");
     try {
       Deno.removeSync(dir, { recursive: true });
     } catch {

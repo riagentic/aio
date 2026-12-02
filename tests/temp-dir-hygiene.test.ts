@@ -58,6 +58,88 @@ Deno.test("temp-dir: a dir made by a FAILING test is gone when the process exits
   );
 });
 
+Deno.test("temp-dir: a dropped dir a late writer re-creates is still gone at exit", async () => {
+  const work = await tempDir("aio-tdh-");
+  const marker = `${work}/dir.txt`;
+  // The killed browser's helper that writes its profile once more AFTER the
+  // test removed it: dropped, then re-created, then the process ends.
+  await Deno.writeTextFile(
+    `${work}/late.test.ts`,
+    `import { dropTempDir, tempDir } from "${
+      spec(ROOT)
+    }src/testing/temp-dir.ts";\n` +
+      `Deno.test("a late write after the drop", async () => {\n` +
+      `  const d = await tempDir("aio-tdh-late-");\n` +
+      `  await Deno.writeTextFile(${JSON.stringify(marker)}, d);\n` +
+      `  await dropTempDir(d);\n` +
+      `  await Deno.mkdir(d + "/Cache", { recursive: true });\n` +
+      `  await Deno.writeTextFile(d + "/Network Persistent State", "{}");\n` +
+      `});\n`,
+  );
+  const out = await new Deno.Command(Deno.execPath(), {
+    args: ["test", "-A", "--no-check", `${work}/late.test.ts`],
+    env: { ...Deno.env.toObject(), DENO_COVERAGE_DIR: childCoverageDir() },
+    stdout: "null",
+    stderr: "null",
+  }).output();
+  assertEquals(out.code, 0, "the child test must have passed");
+  const late = (await Deno.readTextFile(marker)).trim();
+  assert(isAbsolute(late), `child did not report its dir: ${late}`);
+  assertEquals(
+    await Deno.stat(late).then(() => "still there").catch(() => "gone"),
+    "gone",
+    `${late}, re-created after its drop, outlived the test process`,
+  );
+});
+
+Deno.test("temp-dir: the harness's app sandbox is per FILE — the next file never inherits a removed one", async () => {
+  const work = await tempDir("aio-tdh-");
+  // `deno test a.ts b.ts c.ts` runs each file in its own isolate, and the
+  // environment is the PROCESS's. The first file's sandbox, removed as that
+  // file ended, stayed named in AIO_APPS_DIR: the next two files' apps
+  // re-created it, and nothing removed it again (three apps per test:build).
+  const files = [1, 2, 3].map((n) => `${work}/f${n}.test.ts`);
+  for (const [i, f] of files.entries()) {
+    await Deno.writeTextFile(
+      f,
+      `import { childEnv } from "${spec(ROOT)}tests/e2e-app-harness.ts";\n` +
+        `Deno.test("an app home", async () => {\n` +
+        `  const d = childEnv().AIO_APPS_DIR;\n` +
+        `  await Deno.mkdir(d + "/app-${i}/logs", { recursive: true });\n` +
+        `  await Deno.writeTextFile(${
+          JSON.stringify(`${work}/dir-${i}.txt`)
+        }, d);\n` +
+        `});\n`,
+    );
+  }
+  const env: Record<string, string> = {
+    ...Deno.env.toObject(),
+    DENO_COVERAGE_DIR: childCoverageDir(),
+  };
+  delete env.AIO_APPS_DIR; // a bare run: the harness's own sandbox decides
+  const out = await new Deno.Command(Deno.execPath(), {
+    args: ["test", "-A", "--no-check", ...files],
+    env,
+    clearEnv: true, // a deleted key is otherwise inherited all the same
+    stdout: "null",
+    stderr: "null",
+  }).output();
+  assertEquals(out.code, 0, "the child tests must have passed");
+  const dirs = await Promise.all(
+    [0, 1, 2].map(async (i) =>
+      (await Deno.readTextFile(`${work}/dir-${i}.txt`)).trim()
+    ),
+  );
+  assertEquals(new Set(dirs).size, 3, `one sandbox per file: ${dirs}`);
+  for (const d of dirs) {
+    assertEquals(
+      await Deno.stat(d).then(() => "still there").catch(() => "gone"),
+      "gone",
+      `${d} outlived the test process`,
+    );
+  }
+});
+
 Deno.test("temp-dir: ONE root, the same one test-strict already used", async () => {
   // Two deciders for "where does a test's scratch go": this module called
   // itself the one decider and used `/tmp`, while `test-strict.ts` — which
