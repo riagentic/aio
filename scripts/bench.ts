@@ -70,6 +70,14 @@ const gc: (() => void) | undefined = (globalThis as { gc?: () => void }).gc
 const settle = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const baseDir = await Deno.makeTempDir({ prefix: "aio-bench-" });
+// A runtime dir of its own: an app reads the lock dir it shares with every
+// other app of the account, so `boot` measured what those left there (seen:
+// 990 files, 970 of them another framework's dead sockets — 1.5 ms of a 10 ms
+// floor), and the bench's own apps were filed beside the real ones.
+if (Deno.build.os !== "windows") { // there it is %TEMP%, baseDir's own parent
+  await Deno.mkdir(`${baseDir}/run`, { mode: 0o700 });
+  Deno.env.set("XDG_RUNTIME_DIR", `${baseDir}/run`);
+}
 /** The bench's own flag, declared so aio.run()'s CLI parse accepts it with or
  *  without a bare `--` before it. */
 const appFlags = ["--only="];

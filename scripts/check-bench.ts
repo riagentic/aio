@@ -13,12 +13,16 @@
 // reports rather than crashing.
 // "Correct but slower" fails here like a broken test.
 //
-// A metric over its floor is measured AGAIN, alone, up to twice more, and the
-// best of the attempts is what the gate judges. Not leniency: a p10 is "how
+// A metric over its floor is measured AGAIN, alone, up to four times more, and
+// the best of the attempts is what the gate judges. Not leniency: a p10 is "how
 // fast can this go", and one attempt on a machine that was busy for those
-// seconds has not answered that. A real regression is over its floor three
-// times out of three; a neighbour's build is not. The machine's load is
-// printed beside the verdict, so a red here can be read for what it is.
+// seconds has not answered that. A real regression is over its floor every
+// time; a neighbour's build is not — provided the attempts are APART: boot is
+// measured in a second, so retries back to back all fell into the same busy
+// moment (three of three red at load 36, by 4%, on a build that measures under
+// the floor minutes later). So each retry waits RETRY_GAP_MS first. The
+// machine's load is printed beside the verdict, so a red here can be read for
+// what it is.
 // Run: deno task check:bench   (add --cached to reuse bench-results.json)
 
 const root = new URL("../", import.meta.url);
@@ -55,7 +59,10 @@ export function overFloor(
 }
 
 /** How many times a red metric is measured again before the gate fails. */
-export const RETRIES = 2;
+export const RETRIES = 4;
+
+/** How long each retry waits first — see the header. */
+export const RETRY_GAP_MS = 30_000;
 
 /** Measure, then measure each red metric again — alone — up to
  *  {@linkcode RETRIES} times, keeping the best attempt per metric. `measure`
@@ -65,6 +72,8 @@ export async function measureWithRetries(
   measure: (only?: string[]) => Promise<Record<string, Metric>>,
   floors: Record<string, number>,
   say: (line: string) => void = () => {},
+  wait: (ms: number) => Promise<void> = (ms) =>
+    new Promise((r) => setTimeout(r, ms)),
 ): Promise<
   { metrics: Record<string, Metric>; retried: Record<string, number> }
 > {
@@ -73,6 +82,7 @@ export async function measureWithRetries(
   for (let attempt = 1; attempt <= RETRIES; attempt++) {
     const red = overFloor(metrics, floors);
     if (red.length === 0) break;
+    await wait(RETRY_GAP_MS);
     say(`retry ${attempt}/${RETRIES}: ${red.join(", ")} — ${machineLoad()}`);
     const again = await measure(red);
     for (const name of red) {

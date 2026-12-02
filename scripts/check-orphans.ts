@@ -361,9 +361,16 @@ const lockRuled = new Set<string>();
 
 /** aio-rs (aio's successor, built on the same machines) keeps its sockets in
  *  `<runtime base>/aio-rt/`, or `/tmp/aio-rt-<uid>/` when that path is too
- *  long — `aio-` by name, never aio's: not judged, not swept, never charged
- *  to an aio run. (A full check blamed itself for one an aio-rs run made.) */
-const isAioRsDir = (name: string): boolean => /^aio-rt(-\d+)?$/.test(name);
+ *  long, and its tests keep theirs in the temp dir: a home per test process
+ *  (`aio-test-<pid>-<uuid>`), the shared browsers (`aio-test-browsers-<uid>`,
+ *  with `.lock` and `.sock` files in it), the turns, the traces — `aio-` by
+ *  name, never aio's: not judged, not swept, never charged to an aio run. (A
+ *  full check blamed itself twice: for a socket dir, and for ten homes of a
+ *  test run beside it. No environment names such a home while it is in use.)
+ */
+const isAioRsDir = (name: string): boolean =>
+  /^aio-(rt(-\d+)?|test-\d+-[0-9a-f]{32}|test-browsers(-\d+)?|test-turns|traces)$/
+    .test(name);
 
 for (const root of lockRoots()) {
   let entries: Deno.DirEntry[] = [];
@@ -633,7 +640,7 @@ for (const { dir: root, requirePrefix } of scratchRoots()) {
       // An Electron window's preload dir, as builds before 1.0.17 made it
       // (the temp dir, no owner recorded): any aio app's, maybe a live one's.
       if (e.name.startsWith("aio-preload-")) continue;
-      // aio-rs's sockets, live or not: never aio's to remove.
+      // aio-rs's, live or not: never aio's to remove.
       if (requirePrefix && isAioRsDir(e.name)) continue;
       const dir = join(root, e.name);
       if (lockRuled.has(dir) || liveRuns.dirs.has(dir)) continue;
@@ -662,7 +669,9 @@ for (const { dir: root, requirePrefix } of scratchRoots()) {
   const roots = scratchRoots();
   const underRoot = (cwd: string) =>
     roots.some(({ dir, requirePrefix }) =>
-      cwd.startsWith(`${dir}/${requirePrefix ? "aio-" : ""}`)
+      cwd.startsWith(`${dir}/${requirePrefix ? "aio-" : ""}`) &&
+      !(requirePrefix &&
+        isAioRsDir(cwd.slice(dir.length + 1).split(/[/ ]/)[0]!))
     );
   const deletedCwds = () => {
     const out = new Map<number, string>();
@@ -736,10 +745,13 @@ function scopedLockDirs(): string[] {
   }
   return out;
 }
-/** A dir with no lock file whose owner is alive — nothing is using it. */
+/** A dir with no lock file whose owner is alive — nothing is using it. One
+ *  that holds a directory is no lock dir (see {@linkcode isLockDirEntry}):
+ *  somebody else's, whatever its name. */
 function leftoverLockDir(dir: string): boolean {
   try {
     for (const f of Deno.readDirSync(dir)) {
+      if (f.isDirectory) return false;
       if (!f.name.endsWith(".lock")) continue;
       try {
         const lock = JSON.parse(Deno.readTextFileSync(join(dir, f.name)));

@@ -325,8 +325,29 @@ export const LEDGER: readonly Mutation[] = [
     what:
       "the perf gate fails on its first attempt, so a busy machine is a red release check and the gate is switched off",
     file: "scripts/check-bench.ts",
-    find: "export const RETRIES = 2;",
+    find: "export const RETRIES = 4;",
     replace: "export const RETRIES = 0;",
+    test: "tests/check-bench-retry.test.ts",
+    filter:
+      "check:bench — a red metric is measured again, alone, and the best attempt is judged",
+  },
+  {
+    what:
+      "the bench's apps use the account's shared lock dir — boot measures what other apps left there",
+    file: "scripts/bench.ts",
+    find: 'Deno.env.set("XDG_RUNTIME_DIR",',
+    replace: 'Deno.env.set("AIO_BENCH_NOWHERE",',
+    os: ["darwin", "linux"],
+    test: "tests/bench-only-flag.test.ts",
+    filter:
+      "bench — its apps use a runtime dir of their own, never the account's shared lock dir",
+  },
+  {
+    what:
+      "the perf gate's retries run back to back, inside the one busy moment that made the metric red",
+    file: "scripts/check-bench.ts",
+    find: "    await wait(RETRY_GAP_MS);\n",
+    replace: "",
     test: "tests/check-bench-retry.test.ts",
     filter:
       "check:bench — a red metric is measured again, alone, and the best attempt is judged",
@@ -403,6 +424,44 @@ export const LEDGER: readonly Mutation[] = [
     test: "tests/check-orphans-tokenless.test.ts",
     filter:
       "check-orphans: a lock dir holding a live lock, and the home that lock names, are never swept as ownerless temp dirs",
+  },
+  {
+    what:
+      "an aio-rs test run beside a suite turns it red, and clean:tmp removes a home it is using",
+    file: "scripts/check-orphans.ts",
+    find: "test-\\d+-[0-9a-f]{32}|",
+    replace: "test-\\d+-none|",
+    test: "tests/check-orphans-tokenless.test.ts",
+    filter:
+      "check-orphans: an aio-rs test run beside this one (its homes, browsers, turns, traces) is never charged to it, swept, or signalled",
+  },
+  {
+    what: "clean:tmp takes the lock files of the browsers aio-rs tests share",
+    file: "scripts/check-orphans.ts",
+    find: "test-browsers(-\\d+)?|",
+    replace: "test-browsers-none|",
+    test: "tests/check-orphans-tokenless.test.ts",
+    filter:
+      "check-orphans: an aio-rs test run beside this one (its homes, browsers, turns, traces) is never charged to it, swept, or signalled",
+  },
+  {
+    what:
+      "a stranger's dir named aio-* that holds directories is charged to the suite as a lock dir left behind",
+    file: "scripts/check-orphans.ts",
+    find: "      if (f.isDirectory) return false;\n",
+    replace: "",
+    test: "tests/check-orphans-tokenless.test.ts",
+    filter:
+      "check-orphans: an aio-rs test run beside this one (its homes, browsers, turns, traces) is never charged to it, swept, or signalled",
+  },
+  {
+    what: "clean:tmp signals an aio-rs process whose own test dir is gone",
+    file: "scripts/check-orphans.ts",
+    find: "      !(requirePrefix &&\n        isAioRsDir(",
+    replace: "      !(!requirePrefix &&\n        isAioRsDir(",
+    test: "tests/check-orphans-tokenless.test.ts",
+    filter:
+      "check-orphans: an aio-rs test run beside this one (its homes, browsers, turns, traces) is never charged to it, swept, or signalled",
   },
   {
     what:

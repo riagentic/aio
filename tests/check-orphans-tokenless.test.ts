@@ -334,6 +334,75 @@ Deno.test("check-orphans: an aio-preload-* dir in the temp dir is some app's win
   }
 });
 
+Deno.test("check-orphans: an aio-rs test run beside this one (its homes, browsers, turns, traces) is never charged to it, swept, or signalled", async () => {
+  // aio-rs's tests keep these in the temp dir itself. Ten homes of one that
+  // overlapped a full check turned it red ("appeared … left behind"), and
+  // `--clean` removed such a home, in use, once it was ten minutes old: its
+  // process sets it in-process, so no environment or command line names it.
+  const root = await tempDir("orphans-aio-rs-tests-");
+  const home = join(root, "aio-test-3981990-ecc9ebe875024e428c7c6b4f0276b6fa");
+  const bare = join(root, "aio-test-3981991-ecc9ebe875024e428c7c6b4f0276b6fb");
+  const browsers = join(root, "aio-test-browsers-1000");
+  const turns = join(root, "aio-test-turns");
+  const traces = join(root, "aio-traces");
+  const theirs = [home, bare, browsers, turns, traces];
+  // No name to go by: a directory inside says it is no lock dir.
+  const unknown = join(root, "aio-stranger-0001");
+  const ours = join(root, "aio-leftover-0002");
+  await Deno.mkdir(join(root, ".aio"), { recursive: true });
+  for (
+    const d of [...theirs, join(home, "home"), join(unknown, "sub"), ours]
+  ) await Deno.mkdir(d, { recursive: true });
+  await Deno.writeTextFile(join(browsers, "82148ec522b1ad1f.lock"), "");
+  await Deno.writeTextFile(join(turns, "0"), "");
+  for (const d of [...theirs, unknown, ours]) await Deno.utime(d, OLD, OLD);
+  // A process of theirs whose home is gone while it runs.
+  const gone = join(root, "aio-test-3981992-ecc9ebe875024e428c7c6b4f0276b6fc");
+  await Deno.mkdir(gone);
+  const proc = new Deno.Command(Deno.execPath(), {
+    args: ["eval", "--no-lock", "await new Promise((r) => setTimeout(r, 6e5))"],
+    cwd: gone,
+    stdin: "null",
+    stdout: "null",
+    stderr: "null",
+  }).spawn();
+  try {
+    if (Deno.build.os === "linux") await Deno.remove(gone);
+    await Deno.writeTextFile(join(root, ".aio/lock-dirs-baseline.json"), "[]");
+    const end = await run(root);
+    for (const d of [...theirs, unknown, gone]) {
+      assert(!end.text.includes(d), `${d} in: ${end.text}`);
+    }
+    assert(!end.text.includes("ORPHAN"), end.text);
+    // …while the gate still judges what is aio's: ours, and only ours.
+    assertEquals(end.code, 1, end.text);
+    assertStringIncludes(end.text, "1 scoped lock dir(s) appeared");
+    assertStringIncludes(end.text, ours);
+    const cleaned = await run(root, "--clean");
+    for (const d of theirs) {
+      assertEquals(await exists(d), true, `${d}: ${cleaned.text}`);
+    }
+    assertEquals(
+      await exists(join(browsers, "82148ec522b1ad1f.lock")),
+      true,
+      cleaned.text,
+    );
+    assertEquals(await exists(ours), false, cleaned.text);
+    // Still running: a signal would have ended it.
+    const ended = await Promise.race([
+      proc.status.then(() => true),
+      new Promise<boolean>((r) => setTimeout(() => r(false), 500)),
+    ]);
+    assertEquals(ended, false, "their process was signalled");
+  } finally {
+    try {
+      proc.kill("SIGKILL");
+    } catch { /* ended */ }
+    await proc.status;
+    await dropTempDir(root);
+  }
+});
+
 Deno.test("check-orphans: aio-rs's socket dirs (aio-rt, aio-rt-<uid>) are never counted, swept or charged to a run", async () => {
   // aio-rs, built on the same machines, keeps its sockets in
   // `<runtime base>/aio-rt/<id>-<hash>/`. A full check that an aio-rs run
